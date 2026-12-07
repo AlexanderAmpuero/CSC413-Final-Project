@@ -1,0 +1,226 @@
+\documentclass{article}
+\usepackage[preprint]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage[draft]{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{amsmath}
+
+\title{Investigating Continuous-Time Neural Network Architectures for Addressing Sensor Gaps in Robotic State Prediction}
+
+
+\author{%
+  Rushi Parmar \\
+  Department of Computer Science\\
+  University of Toronto Mississauga\\
+  \And
+  Sasha Ampuero \\
+  Department of Computer Science\\
+  University of Toronto Mississauga\\
+  \And
+  Daniel De Brun\\
+  Department of Computer Science\\
+  University of Toronto Mississauga\\
+  % examples of more authors
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{rushi.parmar@mail.utoronto.ca} \\
+  % \AND
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{sasha.ampuero@mail.utoronto.ca} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{danieldebrun.brown@mail.utoronto.ca} \\
+}
+
+\begin{document}
+
+
+\maketitle
+
+
+\begin{abstract}
+  When a robot's sensor readings are lost or obstructred, its controller still knows the commands it sent, a sequence model can estimate the robot's current state from stale sensor readings and fresh commands. Such models are trained on these dropouts of limited length, however they may face longer ones in deployment. On real \textit{OpenManipulator-X} telemetry from the \textit{Neural Actuation Dataset}~\cite{dou2026neuralactuator}, our preliminary experiments show that GRU and Transformer models fail on dropouts longer than any seen in training, while a closed-form continuous-time (CfC, ``liquid'') network~\cite{hasani2022closed} does not. Without being given any formula, the CfC network matched a Transformer built on the dead-reckoning formula (last position plus commanded change) on the longest dropouts. We propose to test whether this advantage comes from the continuous-time cell or from the simple physics prior. Our experiments will cross standard and continuous-time sequence models (GRU, GRU-D, Transformer and CfC, optionally: ODE-RNN and neural CDE as time allows) with three levels of information-gain of the dead-reckoning prior, and evaluate them on held-out tasks against a Kalman-filter baseline (standard mom-learned solution), with replication on a second robot arm.
+\end{abstract}
+
+\section{Introduction}
+Low-cost robot arms read their joint sensors over a shared infotmation bus, these readings can arrive late, be lost, or obstructed. During a dropout period, the controller still knows its own commands. Estimating where the arm is from a stale reading and fresh commands is therefore a sequence-modelling problem: the input is a variable-length stream of telemetry and commands, and the output is the predicted joint state of the robot.
+
+The difficulty is \emph{extrapolation in dropout length} i.e generalization to dropout length. A training set cannot sample every dropout a deployed robot will meet, and an estimator that degrades sharply beyond its training conditions is not reliable and potentially unsafe on real hardware.
+
+Continuous-time sequence models are often presented presented as a solution to handle irregularly sampled data. Popular solutions include: neural ODEs~\cite{chen2018neural}, ODE-RNNs~\cite{rubanova2019latent}, neural CDEs~\cite{kidger2020neural} and liquid networks~\cite{hasani2021liquid,hasani2022closed}. Today they are already used in robotics, their gains are credited to continuous-time modelling~\cite{amiri2026temporal}. The evidence is shown to be mixed: in a study, liquid networks hold up better than an LSTM where inputs are masked~\cite{thu2026comparative}; another study found they were ineffective against irregular sampling~\cite{liu2025assessing}. Meanwhile, discrete models with an input of elapsed time, such as GRU-D~\cite{che2018recurrent}, remain competitive on such irregular time series~\cite{joshi2026still}. Further, classical estimators, like the Kalman filter, handle missing measurements by propagating a model forward with intermittent observations~\cite{sinopoli2004kalman}.
+
+Our preliminary results on real robot data favour the LNN on long dropouts consistent with \citet{thu2026comparative}. However, only one competing model in that comparison had a dead-reckoning prior built into its prediction. We therefore ask: \textbf{is it the cell or the prior?} In our investigation we will test standard and continuous-time sequence architectures with three incremental levels of the dead-reckoning prior based on infromation gain: none, supplied as an input, and built into the output. We evaluate on tasks held out from training, with a hard cap on training dropout length, against a Kalman-filter baseline, and replicate on a second robot arm.
+
+Every outcome is informative. If the continuous-time cell still wins with the prior shared, the architecture matters. If not, a simple physics prior is enough, and simpler models can be made robust without continuous-time machinery.
+
+\section{Background and Related Work}
+\label{sec:related}
+ 
+\paragraph{Learned actuator models and the dataset.}
+On low-cost servo arms, the link between motor current, commands and joint motion is nonlinear and depends on history, which motivates learned actuator models. NeuralActuator \citep{dou2026neuralactuator} compares MLP, GRU, LSTM and Transformer models and releases the Neural Actuation Dataset (NAD) used here. It reports no continuous-time models, and we found no evaluation of missing readings in it.
+
+\paragraph{Irregular timing and missing readings.}
+GRU-D \citep{che2018recurrent} feeds the time since each reading into a decay mechanism so that stale information fades. \citet{joshi2026still} find that GRUwE, a GRU with learned exponential basis functions, matches or beats recent ODE-based models, on clinical and climate data rather than robot data. Our standard baselines are the GRU \citep{cho2014learning} and the Transformer
+\citep{vaswani2017attention}. The classical non-learned answer is the Kalman filter, which predicts forward between readings \citep{sinopoli2004kalman}; we use it as a baseline too.
+
+\paragraph{Continuous-time models.}
+Ordinary recurrent networks update only when a reading arrives. Neural ODEs \citep{chen2018neural} let the hidden state evolve continuously, and ODE-RNNs \citep{rubanova2019latent} apply this between irregular readings. Neural controlled differential equations \citep{kidger2020neural} let incoming data steer the hidden state, which suits us because commands stay available during a
+gap. Liquid time-constant networks \citep{hasani2021liquid} give each unit an input-dependent time constant, and closed-form continuous-time (CfC) networks \citep{hasani2022closed} approximate them without a numerical solver.
+
+\paragraph{Closest work.}
+\citet{amiri2026temporal} find that a CfC beats an MLP and a GRU on an aerial manipulator, though in the parts we read the GRU gets no timing input and there is no dropped-reading test. \citet{thu2026comparative} find a CfC more robust than an LSTM to dropped inputs on N-MNIST (accuracy 98.7\% to 91.8\% versus 98.6\% to 77.5\% at 30\% dropout) but not on QuickDraw, with no robot data or time-aware baseline. \citet{liu2025assessing} conclude that a CfC solver handled irregular sampling poorly on human-activity data, with mixed results across datasets. The evidence is mixed, so we treat the question as open.
+
+
+\paragraph{Our Position.}
+We found no work that tests liquid, ODE-RNN and neural CDE models against time-aware GRU and Transformer baselines on real robot regression under gaps longer than any seen in training, or that separates the choice of network cell from the use of a simple physics prior. This comes from a limited search, so we make no claim of being first. Our contribution is a controlled comparison that asks: is it the cell or the prior? We compare continuous-time and standard sequence models at three levels of a dead-reckoning prior (none, given as an input, and built into the prediction), judge them by how much extra error along gap adds rather than by overall accuracy, test on held-out tasks against a Kalman-filter baseline, and replicate on a second robot arm.
+
+\section{Data}
+\label{sec:data}
+
+\paragraph{Source.}
+We use the public Neural Actuation Dataset (NAD) released with NeuralActuator \citep{dou2026neuralactuator}: recordings of an OpenManipulator-X arm whose follower mirrors a hand-moved leader, sampled at about 58.8~Hz. Each frame holds, for every joint, the measured position $q$, velocity $\dot q$ and motor current $u$, plus the commanded position $q_{\text{cmd}}$ sent by the leader. The
+OpenManipulator-X part of the dataset has 35 tasks with 10 trajectories each. We use the 31 tasks of free motion, payload carrying and end-effector pushes (310 trajectories, about 269k frames) and exclude the four motor-condition tasks (normal versus degraded joint 3), which were designed for fault detection rather than tracking. The dataset's force-sensor labels are not used.
+
+\paragraph{Prediction task.}
+At every frame the model predicts the positions of joints 1 to 4 at 100~ms (about six frames) ahead. Its input is the previous 2 seconds of history (120 frames), the command at every frame including during a gap, and the readings that were actually received together with their age. No future command is given. The recordings contain few natural timing gaps, so we add dropouts synthetically as a stress test, not as a claim about how often real arms lose data. Training dropouts are capped at 24 frames (about 400~ms), and models are tested on longer ones of 48 and 72 frames (about 800 and 1200~ms).
+ 
+\paragraph{Splits and second arm.}
+We hold out whole tasks. The 31 tasks are divided into five folds, each holding out tasks from several families (such as pushes and pick-and-place), so no test task appears in training and models are tested on motions they have not seen. Repetition 9 of the training tasks is used for validation, with no long gaps. The long test gaps are never used for training or tuning. A second arm, the SO-101 from the same dataset, is kept completely separate and opened once. It has 100 trajectories across ten task and payload combinations, and it reports a signed motor load in place of current. We evaluate every architecture on it with one payload condition held out in turn.
+% TODO(team): confirm with Daniel's design: five held-out-task folds, how tasks are assigned to folds, validation on repetition 9, and SO-101 leave-one-payload-out.
+ 
+\paragraph{Preprocessing.}
+We follow the NeuralActuator pipeline \citep{dou2026neuralactuator}. Each recorded row is one frame, with no downsampling or filtering (their released code on GitHub has an optional low-pass filter on motor current, which is off by default and we do not use). Per frame we keep 20 channels: position, velocity and motor current for the five servos, and the five commanded goal positions. NeuralActuator also feeds temperature, voltage and command-minus-position error channels, which we drop. Every channel is standardised with the mean and standard deviation of the training tasks only, with a floor on the standard deviation so that near-constant channels are not blown up, and values are clipped to $\pm 10$ standard deviations, as in their released code. Windows are cut from within a single recording and never span two recordings; where a window reaches before the start of a recording, the missing frames are filled with the training mean frame (zeros after standardisation), as in their code.
+Our setup differs in two ways. NeuralActuator gives its model the current frame and the eight before it, about 0.15 seconds. We use 120 frames, about 2 seconds, so that our longest test dropouts (72 frames) fit inside the history. We also create the dropouts after rescaling: during a dropout, position, velocity and current stay at their last received values, the commanded positions keep updating, and each joint records how old its last reading is and whether a new reading arrived.
+ 
+\paragraph{Caveat.}
+The OpenManipulator-X recordings have been reused heavily in our own pilots,cso the SO-101 arm is the only fresh check.
+
+\section{Model}
+
+All models follow the same input and output convention. Let $t$ be the current time step and $t^*\le t$ the time of the most recent sensor reading that was actually received. At each time step $t$, the models use the available sensor readings and the commanded joint positions to predict the robot's joint positions at the future time $t+H$, where $H = 100$~ms (about six frames).
+
+
+Table~\ref{tab:input_variables} lists the input features at time step $t$, and Table~\ref{tab:output_variables} the output.
+ 
+
+\begin{table}[h]
+    \caption{Input variables used by the model.}
+    \label{tab:input_variables}
+    \centering
+    \begin{tabular}{p{0.3\textwidth} p{0.6\textwidth}}
+        \toprule
+        \textbf{Input variable} & \textbf{Meaning} \\
+        \midrule
+        $q_{\text{cmd}}(t)$ & Commanded joint positions (always fresh, even during a gap) \\
+        $q(t^*)$ & Last received joint position \\
+        $\dot q(t^*)$ & Last received joint velocity \\
+        $u(t^*)$ & Last received motor effort (a sensor reading, so it is also held during a gap) \\
+        $\Delta t$ & Sensor gap, $\Delta t = t - t^*$ \\
+        $\Delta q_{\text{cmd}}(t)$ & Command change since the last reading, $q_{\text{cmd}}(t) - q_{\text{cmd}}(t^*)$ (prior levels P1 and P2 only; Section~\ref{sec:prior}) \\
+        $\mathcal{H}_t$ & History of commands and sensor readings \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[h]
+    \caption{Model output variables.}
+    \label{tab:output_variables}
+    \centering
+    \begin{tabular}{p{0.3\textwidth} p{0.6\textwidth}}
+        \toprule
+        \textbf{Output variable} & \textbf{Meaning} \\
+        \midrule
+        $\hat q(t+H)$ & Predicted joint positions $H$ milliseconds into the future \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+To investigate whether continuous-time sequence models can improve the robot's ability to predict joint position during prolonged gaps, we compare several candidate architectures against conventional sequence-learning baselines. We examine whether any advantage of the continuous-time models comes from the network cell itself or from a simple physics prior that every model could be given.
+
+The baseline models serve as our control group: they address the sensor-gap problem with standard discrete-time sequence models or with a classical estimator. Their performance across gap lengths provides reference points against which we compare the continuous-time candidates.
+
+\subsection{Baseline models}
+\subsubsection{Dead reckoning}
+Dead reckoning predicts a joint's position from its last received position plus how much the command has changed since that reading:
+\begin{equation}
+  \hat q_{\text{DR}}(t+H) = q(t^*) + \bigl[q_{\text{cmd}}(t) - q_{\text{cmd}}(t^*)\bigr].
+  \label{eq:dr}
+\end{equation}
+For example, if the last reading was $30^\circ$ while the command was $40^\circ$, and the command is now $45^\circ$, the command has moved by $5^\circ$ since the reading, so dead reckoning predicts $35^\circ$. This simple baseline helps determine whether more complex models have an edge over basic prediction.
+
+\subsubsection{Kalman filter}
+The Kalman filter is the classical, non-learned estimator for missing readings: between readings it propagates the state forward with a motion model driven by the commands, and it corrects the estimate when a reading arrives \citep{sinopoli2004kalman}. It tests whether a learned model is worth using at all.
+% TODO(team): state the motion model and how the noise covariances are fitted on training data.
+
+\subsubsection{GRU}
+A Gated Recurrent Unit (GRU) is a type of recurrent neural network (RNN) that learns patterns on time-series information. Gating mechanisms control the flow of information which helps the model decide what information to retain and what to discard. This helps address the vanishing gradient problem in standard RNN models.
+
+The standard GRU is chosen as a conventional recurrent-network baseline since it allows us to compare its performance against models designed to account for missing readings.
+
+\subsubsection{GRU-D (decay GRU)}
+Like GRUs, GRU-D are RNNs that learn patterns on time-series information. However, GRU-D differs in how it handles missing or irregularly sampled data. GRU-D uses decay mechanisms to reduce the influence of older observations based on the sensor gap duration \citep{che2018recurrent}.
+
+GRU-Ds are a relevant baseline as sensor gap durations can be irregular and this model is designed to take $\Delta t$ into account. By comparing GRU-D with a standard GRU, we can evaluate whether accounting for $\Delta t$ improves predictions during sensor gaps. This helps determine whether improvements from continuous-time models come from their architecture or from their ability to account for irregular sensor gap durations.
+
+\subsubsection{Transformer}
+The Transformer \citep{vaswani2017attention} replaces recurrence with attention over the whole input window. It is a strong standard sequence model and was one of the two models that failed on long gaps in our preliminary experiments, so it is a necessary baseline. It receives the same inputs as every other model, including $\Delta t$.
+
+\subsection{Prior levels: cell or prior?}
+\label{sec:prior}
+Every neural architecture is trained at three levels of the dead-reckoning prior (Eq.~\ref{eq:dr}), so that the network cell and the prior can be separated:
+\begin{itemize}
+  \item \textbf{P0 (no prior):} the model receives the inputs in Table~\ref{tab:input_variables} except $\Delta q_{\text{cmd}}$, and predicts $\hat q(t+H)$ relative to the last reading $q(t^*)$.
+  \item \textbf{P1 (prior as input):} as P0, plus the command change $\Delta q_{\text{cmd}}(t)$ as an input.
+  \item \textbf{P2 (prior in the prediction):} as P1, but the model predicts only a correction to dead reckoning, $\hat q(t+H) = \hat q_{\text{DR}}(t+H) + f_\theta(\cdot)$.
+\end{itemize}
+If a continuous-time model still beats the discrete models at P1 and P2, where every model has the prior, the advantage comes from the cell. If the gap closes, the prior explains it.
+
+\subsection{Continuous Time Neural Networks}
+
+Continuous time neural network architectures are a type of biologically plausible neural networks that mathematically describe how states evolve between observations. 
+
+\subsubsection{Closed-form Continuous-time (CfC) Liquid Neural Network}
+
+CfC LNNs are a type of LNN that model how states evolve over time using ordinary differential equations. CfC LNNs use closed-form solutions to make predictions which reduces overhead from needing to use numerical ODE solvers continuously. 
+
+CfC is a candidate for this study because its closed-form ODE based dynamics make it better suited in addressing varying $\Delta t$s.
+\subsubsection{ODE-RNN}
+Unlike CfC LNNs, ODE-RNN use numerical ODE solvers to model how their hidden states evolve between observations. One caveat is the bottleneck introduced by relying on ODE solvers which can make inference and training slow. 
+
+ODE-RNNs are a candidate for this study due to the same reasons as CfC LNNs. However, comparing the results from ODE-RNNs to CfC LNNs provides insight into how numerical ODE solvers behave compared with a closed-form approximiation in the sensor gap problem. We can measure accuracy and computational efficiency between the two models.
+
+\subsubsection{Neural CDE}
+
+Neural CDEs model how their internal states evolve in response to changing sequential inputs. Discrete time-series inputs are represented as a continuous input path and an ODE is used to describe how the internal state changes with respect to the time-series inputs.
+
+Neural CDEs are candidates for this study because they model how varying time-series inputs affect the model's hidden states. Irregular $\Delta t$s are addressed by this model. 
+
+
+\section{Ethical Considerations}
+A model that estimates a robot's state via sensor dropouts can affect groups differently. \textbf{1. People working near robots}, factory workers or users of assistive arms, benefit from robots who move smoothly through brief dropouts instead of stopping or jerking, however there is a risk of a confident estimate is wrong during a long dropout. \textbf{2. Hobbyists and small labs} using low-cost arms like the SO-101 which we evaluate, gain the most. Cheap hardware loses readings far most often, however, they are also the least likely to have the safety harness to catch bad estimates. \textbf{3. Manufacturers} could misuse such a model to justify cheaper sensors or removed redundancy, shifting risk onto workers and end users.
+
+\section{Work Division}
+\label{sec:work}
+\textbf{Rushi Parmar} writes the Model Architecture section and its figure, exploring baseline models and the continuous-time models we investigate.
+\textbf{Daniel De Brun} write the abstract, introduction, and ethical considerations.
+\textbf{Sasha Ampuero} writes the background and related works, data section, and primary contributions to the Work Division section. All three of of contributed to reviewing texts before submission.
+
+
+
+\bibliographystyle{plainnat}
+\bibliography{ref}
+
+\end{document}
