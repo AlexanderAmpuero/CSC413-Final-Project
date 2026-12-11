@@ -6,7 +6,7 @@ import torch
 from data.dataset import HORIZON
 from data.recordings import Recording
 from models.baselines import Smith
-from models.evaluate import eval_frames
+from evaluation.evaluate import eval_frames
 from models.stale_innovation import StaleInnovation
 from models.train import train_model
 from tests.test_models import fake_recording

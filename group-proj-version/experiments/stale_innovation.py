@@ -23,7 +23,7 @@ from data.dataset import FRAME_SECONDS, HORIZON, TEST_GAPS
 from data.recordings import Recording, family, load_omx
 from models.base import Model
 from models.baselines import DeadReckoning, Hold, Smith
-from models.evaluate import evaluate, rmse
+from evaluation.evaluate import evaluate, rmse
 from models.stale_innovation import WARMUP, StaleInnovation
 from models.train import DEVICE, train_model
 
