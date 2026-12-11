@@ -21,7 +21,7 @@ class Recording:
     pos: np.ndarray  # (frames, joints) measured, gripper excluded
     cmd: np.ndarray  # (frames, joints) commanded
     cmd_all: np.ndarray  # (frames, servos) commanded, gripper included
-    raw: np.ndarray | None = None  # (frames, len(COLUMNS)); original CSV channels
+    raw: np.ndarray | None = None  # (frames, len(COLUMNS)) every channel; OpenManipulator-X only
 
 
 def family(task: str) -> str:
@@ -46,25 +46,9 @@ def load_omx(fold: int) -> Split:
     for path in sorted(DATA.glob("*/*/*/*.csv")):
         task, split = path.parts[-3:-1]
         x = load_csv(path)
-        out.append((Recording(task, split, x[:, POS], x[:, CMD], x[:, ALL_CMD]), task.startswith(FOLDS[fold])))
+        out.append((Recording(task, split, x[:, POS], x[:, CMD], x[:, ALL_CMD], x), task.startswith(FOLDS[fold])))
     return _split(out)
-        
-def load_omx_full(fold: int) -> Split:
-    """(train, val, test) for OpenManipulator-X, retaining all original CSV channels."""
-    out = []
-    for path in sorted(DATA.glob("*/*/*/*.csv")):
-        task, split = path.parts[-3:-1]
-        x = load_csv(path)
-        rec = Recording(
-            task,
-            split,
-            x[:, POS],
-            x[:, CMD],
-            x[:, ALL_CMD],
-            raw=x,
-        )
-        out.append((rec, task.startswith(FOLDS[fold])))
-    return _split(out)
+
 
 def load_so101(held_out: str) -> Split:
     """(train, val, test) for SO-101 with one payload held out. Position units are unchecked."""

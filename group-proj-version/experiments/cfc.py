@@ -2,13 +2,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from data.dataset import HORIZON, TEST_GAPS
-from models.evaluate import eval_frames
+from evaluation.evaluate import eval_frames
 from models.cfc import CfcModel
 from models.train import train_model
-from data.recordings import load_omx_full
+from data.recordings import load_omx
 
 fold = 0
-train, val, _test = load_omx_full(fold)
+train, val, _test = load_omx(fold)
 
 model = CfcModel()
 model.fit(train)  # Keep normalization fitted on training data only.

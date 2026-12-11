@@ -8,15 +8,15 @@ from torch import Tensor, nn
 import torch.nn.functional as F
 
 from data.dataset import (
-    CMD,
     COLUMNS,
     FRAME_SECONDS,
     HISTORY,
     HORIZON,
     MAX_TRAIN_GAP,
-    MIN_STD,
-    SENSORS,
     TEST_GAPS,
+    make_window,
+    normalization,
+    scale,
 )
 from data.recordings import Recording
 from models.base import Model
@@ -211,9 +211,8 @@ class CfcModel(Model):
         if not train:
             raise ValueError("Cannot fit on an empty training set.")
 
-        frames = np.concatenate([self._raw(rec) for rec in train], axis=0)
-        mean = frames.mean(axis=0).astype(np.float32)
-        std = np.maximum(frames.std(axis=0), MIN_STD).astype(np.float32)
+        mean, std = normalization([self._raw(rec) for rec in train])
+        mean, std = mean.astype(np.float32), std.astype(np.float32)
 
         self.feature_mean.copy_(
             torch.as_tensor(mean, device=self.feature_mean.device)
@@ -240,7 +239,7 @@ class CfcModel(Model):
         targets = []
 
         for index, rec in enumerate(batch):
-            raw = self._raw(rec)
+            scaled = scale(self._raw(rec), mean, std)
             first_t = max(TEST_GAPS)
             stop_t = len(rec.pos) - HORIZON
             if stop_t <= first_t:
@@ -253,7 +252,7 @@ class CfcModel(Model):
                 t = first_t + (stop_t - first_t - 1) // 2
                 gap = round(index * MAX_TRAIN_GAP / max(len(batch) - 1, 1))
 
-            windows.append(self._make_window(raw, t, gap, mean, std))
+            windows.append(make_window(scaled, t, gap))
             targets.append(rec.pos[t + HORIZON] - rec.pos[t - gap])
 
         device = self.feature_mean.device
@@ -266,15 +265,13 @@ class CfcModel(Model):
         raw = self._raw(rec)
         t = np.asarray(t, dtype=np.int64).reshape(-1)
 
-        if gap < 0 or np.any(t < gap) or np.any(t + HORIZON >= len(rec.pos)):
+        if not 0 <= gap < HISTORY or np.any(t < gap) or np.any(t + HORIZON >= len(rec.pos)):
             raise ValueError("Requested frames or dropout gap are out of range.")
         if t.size == 0:
             return np.empty((0, OUTPUT_SIZE), dtype=np.float32)
 
-        mean, std = self._normalization()
-        windows = np.stack(
-            [self._make_window(raw, int(frame), gap, mean, std) for frame in t]
-        )
+        scaled = scale(raw, *self._normalization())
+        windows = np.stack([make_window(scaled, int(frame), gap) for frame in t])
         device = self.feature_mean.device
         x = torch.as_tensor(windows, dtype=torch.float32, device=device)
         last_pos = torch.as_tensor(
@@ -301,44 +298,8 @@ class CfcModel(Model):
     def _raw(rec: Recording) -> np.ndarray:
         if rec.raw is None:
             raise ValueError(
-                f"{rec.task}: raw channels are missing; use load_omx_full()."
+                f"{rec.task}: raw channels are missing; load it with load_omx()."
             )
         if rec.raw.ndim != 2 or rec.raw.shape[1] != len(COLUMNS):
             raise ValueError(f"{rec.task}: unexpected raw channel shape {rec.raw.shape}.")
         return rec.raw
-
-    @staticmethod
-    def _make_window(
-        raw: np.ndarray,
-        t: int,
-        gap: int,
-        mean: np.ndarray,
-        std: np.ndarray,
-    ) -> np.ndarray:
-        """Build a window in the same feature layout as data.dataset.Windows."""
-        if not 0 <= gap < HISTORY:
-            raise ValueError(f"gap must be between 0 and {HISTORY - 1}.")
-
-        window = np.zeros((HISTORY, INPUT_SIZE), dtype=np.float32)
-
-        first_frame = t - HISTORY + 1
-        source_start = max(first_frame, 0)
-        destination_start = source_start - first_frame
-        available = raw[source_start : t + 1]
-        scaled = np.clip((available - mean) / std, -10, 10)
-        window[
-            destination_start : destination_start + len(available), : len(COLUMNS)
-        ] = scaled
-
-        last_reading = HISTORY - 1 - gap
-        window[last_reading + 1 :, SENSORS] = window[last_reading, SENSORS]
-        window[last_reading + 1 :, 20] = (
-            np.arange(1, gap + 1, dtype=np.float32) * FRAME_SECONDS
-        )
-
-        first_valid_row = max(0, HISTORY - 1 - t)
-        window[first_valid_row : last_reading + 1, 21] = 1.0
-        window[last_reading + 1 :, 22:] = (
-            window[last_reading + 1 :, CMD] - window[last_reading, CMD]
-        )
-        return window
