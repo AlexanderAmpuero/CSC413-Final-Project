@@ -31,6 +31,7 @@ def train_model(
     device: torch.device = DEVICE,
 ) -> dict:
     """Returns train_loss per epoch and, every val_every epochs, val_loss and a checkpoint."""
+    model.fit(train_data)
     model.to(device)
     train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, collate_fn=list)
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
