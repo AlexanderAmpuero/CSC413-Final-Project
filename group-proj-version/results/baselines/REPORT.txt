@@ -1,0 +1,35 @@
+
+Fold 0: test on pick_place  (60 recordings)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            0.559     2.557     4.294     5.823
+dead reckoning       0.559     0.546     0.565     0.606
+
+Fold 1: test on go_up  (50 recordings)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            0.801     3.859     6.690     9.324
+dead reckoning       0.801     1.224     1.770     2.170
+
+Fold 2: test on force_y, force_z, joint_sweep_motor15  (90 recordings)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            0.298     1.240     1.947     2.417
+dead reckoning       0.298     0.307     0.363     0.427
+
+Fold 3: test on force_x, backward_forward  (50 recordings)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            0.917     4.410     7.646    10.666
+dead reckoning       0.917     1.392     1.999     2.403
+
+Fold 4: test on circular, joint_sweep_motor11, joint_sweep_motor12, joint_sweep_motor13, joint_sweep_motor14  (60 recordings)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            1.058     5.114     8.957    12.629
+dead reckoning       1.058     1.756     2.665     3.446
+
+All folds pooled (every window of every recording, once)
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last            0.783     3.740     6.486     9.059
+dead reckoning       0.783     1.203     1.769     2.235
+
+Extra error from the dropout, pooled: RMSE at each gap minus RMSE at gap 0
+baseline             gap 0    gap 24    gap 48    gap 72
+hold-last           +0.000    +2.957    +5.704    +8.276
+dead reckoning      +0.000    +0.420    +0.987    +1.452
