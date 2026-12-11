@@ -8,7 +8,7 @@ from data.dataset import HORIZON
 from data.recordings import Recording
 from models.base import Model
 from models.baselines import DeadReckoning, Hold, Smith, lagged_command
-from models.evaluate import eval_frames, evaluate, rmse
+from evaluation.evaluate import eval_frames, evaluate, rmse
 from models.train import train_model
 
 

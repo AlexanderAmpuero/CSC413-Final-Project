@@ -55,13 +55,36 @@ def load_fold(fold):
         else:
             train.append(load_csv(path))
 
-    frames = np.concatenate(train)
-    mean, std = frames.mean(0), np.maximum(frames.std(0), MIN_STD)
+    mean, std = normalization(train)
     return (
         Windows(train, mean, std, "random"),
         Windows(val, mean, std, "cycle"),
         {gap: Windows(test, mean, std, gap) for gap in TEST_GAPS},
     )
+
+
+def normalization(recordings):
+    """Mean and std per channel over all frames of the training recordings."""
+    frames = np.concatenate(recordings)
+    return frames.mean(0), np.maximum(frames.std(0), MIN_STD)
+
+
+def scale(recording, mean, std):
+    """Scaled channels with HISTORY - 1 zero rows in front, so the window ending at frame t starts at row t."""
+    padding = np.zeros((HISTORY - 1, len(COLUMNS)))
+    return np.concatenate([padding, np.clip((recording - mean) / std, -10, 10)])
+
+
+def make_window(scaled, t, gap):
+    """The (HISTORY, 26) input ending at frame t whose last `gap` frames have no sensor readings."""
+    x = np.zeros((HISTORY, 26), dtype=np.float32)
+    x[:, :20] = scaled[t : t + HISTORY] # ends at frame t because of the padding
+    last = HISTORY - 1 - gap # row of the last reading received
+    x[last + 1 :, SENSORS] = x[last, SENSORS] # sensors freeze, commands keep updating
+    x[last + 1 :, 20] = np.arange(1, gap + 1) * FRAME_SECONDS
+    x[max(0, HISTORY - 1 - t) : last + 1, 21] = 1
+    x[last + 1 :, 22:] = x[last + 1 :, CMD] - x[last, CMD]
+    return x
 
 
 class Windows(Dataset):
@@ -79,9 +102,8 @@ class Windows(Dataset):
     def __init__(self, recordings, mean, std, gap):
         self.recordings = recordings
         self.gap = gap
-        # Set zeros in front to stand in for history from before the recording started.
-        padding = np.zeros((HISTORY - 1, len(COLUMNS)))
-        self.scaled = [np.concatenate([padding, np.clip((r - mean) / std, -10, 10)]) for r in recordings]
+        # Zeros in front stand in for history from before the recording started.
+        self.scaled = [scale(r, mean, std) for r in recordings]
         # Start late enough for the longest dropout, so every gap length is tested on the same frames.
         self.index = [(i, t) for i, r in enumerate(recordings) for t in range(max(TEST_GAPS), len(r) - HORIZON)]
 
@@ -96,14 +118,7 @@ class Windows(Dataset):
         elif gap == "cycle":
             gap = n % (MAX_TRAIN_GAP + 1)
 
-        x = np.zeros((HISTORY, 26), dtype=np.float32)
-        x[:, :20] = self.scaled[i][t : t + HISTORY] # ends at frame t because of the padding
-        last = HISTORY - 1 - gap # row of the last reading received
-        x[last + 1 :, SENSORS] = x[last, SENSORS] # sensors freeze, commands keep updating
-        x[last + 1 :, 20] = np.arange(1, gap + 1) * FRAME_SECONDS
-        x[max(0, HISTORY - 1 - t) : last + 1, 21] = 1
-        x[last + 1 :, 22:] = x[last + 1 :, CMD] - x[last, CMD]
-
+        x = make_window(self.scaled[i], t, gap)
         raw = self.recordings[i]
         last_pos = raw[t - gap, POS]
         dead_reckoning = last_pos + raw[t, CMD] - raw[t - gap, CMD]
