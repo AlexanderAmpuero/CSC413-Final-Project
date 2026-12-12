@@ -88,3 +88,16 @@ def test_training_reduces_the_loss(recs: list[Recording]) -> None:
     model.fit(recs)
     history = train_model(model, recs[:4], recs[4:], batch_size=2, num_epochs=10, val_every=5)
     assert history["train_loss"][-1] < history["train_loss"][0] and len(history["checkpoints"]) == 2
+
+
+@pytest.mark.parametrize("name", ["omx", "so101"])
+def test_every_split_groups_its_training_recordings(name: str) -> None:
+    from experiments.stale_innovation import DATASETS, GROUPS, POLICIES
+
+    dataset = DATASETS[name]
+    assert set(dataset.policies) <= set(POLICIES)
+    for key in dataset.splits.values():
+        train, val, test = dataset.load(key)
+        recs = train + val
+        group = dataset.groups(recs, key)
+        assert set(group) == set(range(GROUPS)) and not {r.task for r in recs} & {r.task for r in test}
