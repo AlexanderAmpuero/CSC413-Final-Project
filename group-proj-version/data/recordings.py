@@ -51,7 +51,7 @@ def load_omx(fold: int) -> Split:
 
 
 def load_so101(held_out: str) -> Split:
-    """(train, val, test) for SO-101 with one payload held out. Position units are unchecked."""
+    """(train, val, test) for SO-101 with one payload held out. Positions in radians, frames about 16 ms apart."""
     assert held_out in SO101_PAYLOADS, held_out
     n = SO101_JOINTS
     columns = [f"pos{j}" for j in range(1, n + 1)] + [f"goal_pos{j}" for j in range(1, n + 2)]
