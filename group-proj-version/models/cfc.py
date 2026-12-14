@@ -2,28 +2,12 @@
 Source:  https://github.com/raminmh/CfC/blob/main/torch_cfc.py
 """
 
-import numpy as np
 import torch
 from torch import Tensor, nn
-import torch.nn.functional as F
 
-from data.dataset import (
-    COLUMNS,
-    FRAME_SECONDS,
-    HISTORY,
-    HORIZON,
-    MAX_TRAIN_GAP,
-    TEST_GAPS,
-    make_window,
-    normalization,
-    scale,
-)
-from data.recordings import Recording
-from models.base import Model
+from data.dataset import FRAME_SECONDS
+from models.window_model import WindowModel
 
-
-INPUT_SIZE = 26
-OUTPUT_SIZE = 4
 
 class CfcCell(nn.Module):
     def __init__(self, input_size, hidden_size, hparams):
@@ -120,9 +104,6 @@ class Cfc(nn.Module):
     ):
         super().__init__()
 
-        if in_features != 26 or out_feature != 4:
-            raise ValueError("This configuration expects 26 inputs and 4 outputs.")
-
         if hparams is None:
             hparams = {
                 "backbone_activation": "silu",
@@ -178,128 +159,12 @@ class Cfc(nn.Module):
         return self.fc(h_state)
 
 
+class CfcModel(WindowModel):
+    """The CfC network at any prior level; windows, loss and predict come from WindowModel."""
 
-"""
-CfC Model 
-"""
-class CfcModel(Model):
-    """Trainable CfC model implementing the project Model interface."""
+    def __init__(self, prior: str = "P1", hidden_size: int = 32, hparams: dict | None = None) -> None:
+        super().__init__(prior)
+        self.cfc = Cfc(self.inputs, hidden_size, self.joints, hparams)
 
-    def __init__(self, hidden_size: int = 32, hparams: dict | None = None) -> None:
-        super().__init__()
-        if hparams is None:
-            hparams = {
-                "backbone_activation": "silu",
-                "backbone_units": 32,
-                "backbone_layers": 2,
-                "backbone_dr": 0.1,
-                "init": 1.0,
-            }
-
-        self.cfc = Cfc(
-            in_features=INPUT_SIZE,
-            hidden_size=hidden_size,
-            out_feature=OUTPUT_SIZE,
-            hparams=hparams,
-        )
-        self.register_buffer("feature_mean", torch.zeros(len(COLUMNS)))
-        self.register_buffer("feature_std", torch.ones(len(COLUMNS)))
-        self.register_buffer("stats_ready", torch.tensor(False))
-
-    def fit(self, train: list[Recording]) -> None:
-        """Fit normalization statistics from training recordings."""
-        if not train:
-            raise ValueError("Cannot fit on an empty training set.")
-
-        mean, std = normalization([self._raw(rec) for rec in train])
-        mean, std = mean.astype(np.float32), std.astype(np.float32)
-
-        self.feature_mean.copy_(
-            torch.as_tensor(mean, device=self.feature_mean.device)
-        )
-        self.feature_std.copy_(
-            torch.as_tensor(std, device=self.feature_std.device)
-        )
-        self.stats_ready.fill_(True)
-
-    def forward(self, windows: Tensor) -> Tensor:
-        timespans = windows.new_full(
-            (windows.shape[0], HISTORY),
-            FRAME_SECONDS,
-        )
-        return self.cfc(windows, timespans)
-
-    def loss(self, batch: list[Recording]) -> Tensor:
-        """P1 loss: predicted change versus target minus last observed position."""
-        if not batch:
-            raise ValueError("Cannot calculate loss for an empty batch.")
-
-        mean, std = self._normalization()
-        windows = []
-        targets = []
-
-        for index, rec in enumerate(batch):
-            scaled = scale(self._raw(rec), mean, std)
-            first_t = max(TEST_GAPS)
-            stop_t = len(rec.pos) - HORIZON
-            if stop_t <= first_t:
-                raise ValueError(f"{rec.task}: recording is too short.")
-
-            if self.training:
-                t = int(torch.randint(first_t, stop_t, ()).item())
-                gap = int(torch.randint(MAX_TRAIN_GAP + 1, ()).item())
-            else:
-                t = first_t + (stop_t - first_t - 1) // 2
-                gap = round(index * MAX_TRAIN_GAP / max(len(batch) - 1, 1))
-
-            windows.append(make_window(scaled, t, gap))
-            targets.append(rec.pos[t + HORIZON] - rec.pos[t - gap])
-
-        device = self.feature_mean.device
-        x = torch.as_tensor(np.stack(windows), dtype=torch.float32, device=device)
-        target = torch.as_tensor(np.stack(targets), dtype=torch.float32, device=device)
-        return F.mse_loss(self(x), target)
-
-    def predict(self, rec: Recording, t: np.ndarray, gap: int) -> np.ndarray:
-        """Predict positions at t + HORIZON from readings up to t - gap."""
-        raw = self._raw(rec)
-        t = np.asarray(t, dtype=np.int64).reshape(-1)
-
-        if not 0 <= gap < HISTORY or np.any(t < gap) or np.any(t + HORIZON >= len(rec.pos)):
-            raise ValueError("Requested frames or dropout gap are out of range.")
-        if t.size == 0:
-            return np.empty((0, OUTPUT_SIZE), dtype=np.float32)
-
-        scaled = scale(raw, *self._normalization())
-        windows = np.stack([make_window(scaled, int(frame), gap) for frame in t])
-        device = self.feature_mean.device
-        x = torch.as_tensor(windows, dtype=torch.float32, device=device)
-        last_pos = torch.as_tensor(
-            rec.pos[t - gap], dtype=torch.float32, device=device
-        )
-
-        was_training = self.training
-        try:
-            self.eval()
-            with torch.no_grad():
-                return (last_pos + self(x)).cpu().numpy()
-        finally:
-            self.train(was_training)
-
-    def _normalization(self) -> tuple[np.ndarray, np.ndarray]:
-        if not bool(self.stats_ready.item()):
-            raise RuntimeError("Call model.fit(train_recordings) first.")
-        return (
-            self.feature_mean.detach().cpu().numpy(),
-            self.feature_std.detach().cpu().numpy(),
-        )
-
-    @staticmethod
-    def _raw(rec: Recording) -> np.ndarray:
-        if rec.raw is None:
-            raise ValueError(
-                f"{rec.task}: raw channels are missing; load it with load_omx()."
-            )
-        if rec.raw.ndim != 2 or rec.raw.shape[1] != len(COLUMNS):
-            raise ValueError(f"{rec.task}: unexpected raw channel shape {rec.raw.shape}.")
-        return rec.raw
+    def forward(self, x: Tensor) -> Tensor:
+        return self.cfc(x)
