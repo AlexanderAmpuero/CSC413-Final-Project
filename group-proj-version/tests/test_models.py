@@ -41,8 +41,8 @@ class Offset(Model):
         target = torch.cat([torch.from_numpy(r.pos[HORIZON:] - r.pos[:-HORIZON]) for r in batch])
         return ((self.offset - target.to(self.offset.device)) ** 2).mean()
 
-    def predict(self, rec: Recording, t: np.ndarray, gap: int) -> np.ndarray:
-        return rec.pos[t - gap] + self.offset.detach().cpu().numpy()
+    def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
+        return rec.pos[last_seen[:, 0]] + self.offset.detach().cpu().numpy()
 
 
 def test_model_is_abstract() -> None:
@@ -52,15 +52,19 @@ def test_model_is_abstract() -> None:
         Hold().loss([])
 
 
+def last_seen_with_gap(t: np.ndarray, frames: int, joints: int = 4) -> np.ndarray:
+    return np.repeat((t - frames)[:, None], joints, axis=1)
+
+
 def test_smith_recovers_the_lag(recs: list[Recording]) -> None:
     smith = Smith()
     smith.fit(recs)
     assert smith.lag.tolist() == [7, 7, 7, 7]
     t = eval_frames(recs[0], 72)
     c = lagged_command(recs[0], [7] * 4)
-    assert np.allclose(smith.predict(recs[0], t, 0), recs[0].pos[t] + c[t + HORIZON] - c[t])
-    assert np.allclose(DeadReckoning().predict(recs[0], t, 0), recs[0].pos[t])
-    assert np.allclose(Hold().predict(recs[0], t, 24), recs[0].pos[t - 24])
+    assert np.allclose(smith.predict(recs[0], t, last_seen_with_gap(t, 0)), recs[0].pos[t] + c[t + HORIZON] - c[t])
+    assert np.allclose(DeadReckoning().predict(recs[0], t, last_seen_with_gap(t, 0)), recs[0].pos[t])
+    assert np.allclose(Hold().predict(recs[0], t, last_seen_with_gap(t, 24)), recs[0].pos[t - 24])
 
 
 def test_evaluate(recs: list[Recording]) -> None:

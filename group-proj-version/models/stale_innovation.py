@@ -1,6 +1,6 @@
 """Stale-innovation predictor.
 
-q_hat(t + H) = m(t + H) + g(age) * (q(r) - m(r)),   r = t - gap,   age = gap + H
+q_hat(t + H) = m(t + H) + g(age) * (q(last_seen) - m(last_seen)),   age = t + H - last_seen
 m(tau)       = c(tau - lag) + e_hat(tau)            anchor: lagged command plus a GRU's estimate, from
                                                     commands up to tau - H, of e(tau) = q(tau) - c(tau - lag)
 g(k)         = least-squares coefficient of q(tau) - m(tau) on its value k frames earlier, clipped to [0, 1]
@@ -18,7 +18,7 @@ from torch.nn.utils.rnn import pad_sequence
 from data.dataset import HORIZON
 from data.recordings import Recording
 from models.base import Model
-from models.baselines import Smith, lagged_command
+from models.baselines import Smith, lagged_command, lookup_joint_reading
 
 WARMUP = 20  # first frames of a recording excluded from the loss
 STEP_SCALE = 0.01  # radians
@@ -102,7 +102,8 @@ class StaleInnovation(Model):
         model.gain.fill_(value)
         return model
 
-    def predict(self, rec: Recording, t: np.ndarray, gap: int) -> np.ndarray:
+    def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
         m = self.anchor(rec)
-        g = self.gain[gap + HORIZON].double().cpu().numpy()
-        return m[t + HORIZON] + g * (rec.pos[t - gap] - m[t - gap])
+        age = t[:, None] + HORIZON - last_seen
+        g = np.take_along_axis(self.gain.double().cpu().numpy(), age, axis=0)
+        return m[t + HORIZON] + g * (lookup_joint_reading(rec.pos, last_seen) - lookup_joint_reading(m, last_seen))

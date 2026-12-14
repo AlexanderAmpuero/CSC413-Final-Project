@@ -40,7 +40,7 @@ for rec in val:
         continue
 
     for gap_index, gap in enumerate(gaps):
-        prediction = model.predict(rec, t, gap)
+        prediction = model.predict(rec, t, np.repeat((t - gap)[:, None], n_joints, axis=1))
         actual = rec.pos[t + HORIZON]
         error_deg = np.degrees(prediction - actual)
         squared_error = error_deg**2
@@ -130,7 +130,7 @@ if len(trace_t):
         0, len(trace_t) - 1, min(500, len(trace_t)), dtype=int
     )
     sample_t = trace_t[sample_indices]
-    predicted = model.predict(example_rec, sample_t, trace_gap)
+    predicted = model.predict(example_rec, sample_t, np.repeat((sample_t - trace_gap)[:, None], n_joints, axis=1))
     actual = example_rec.pos[sample_t + HORIZON]
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 8), sharex=True)

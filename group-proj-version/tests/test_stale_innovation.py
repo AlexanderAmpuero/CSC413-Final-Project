@@ -9,7 +9,7 @@ from models.baselines import Smith
 from evaluation.evaluate import eval_frames
 from models.stale_innovation import StaleInnovation
 from models.train import train_model
-from tests.test_models import fake_recording
+from tests.test_models import fake_recording, last_seen_with_gap
 
 
 @pytest.fixture(scope="module")
@@ -69,17 +69,18 @@ def test_gain_recovers_a_known_decay() -> None:
 def test_predict_special_cases(model: StaleInnovation, recs: list[Recording]) -> None:
     rec = recs[0]
     t, m = eval_frames(rec, 72), model.anchor(rec)
-    open_loop, unit = model.with_gain(0.0).predict(rec, t, 48), model.with_gain(1.0).predict(rec, t, 48)
+    last_seen = last_seen_with_gap(t, 48)
+    open_loop, unit = model.with_gain(0.0).predict(rec, t, last_seen), model.with_gain(1.0).predict(rec, t, last_seen)
     assert np.array_equal(open_loop, m[t + HORIZON])
     assert np.allclose(unit, m[t + HORIZON] + rec.pos[t - 48] - m[t - 48])
-    half = model.with_gain(0.5).predict(rec, t, 48)
+    half = model.with_gain(0.5).predict(rec, t, last_seen)
     assert np.allclose(half, (open_loop + unit) / 2)
     # with a silent network, unit gain is the classical Smith predictor
     silent = model.with_gain(1.0)
     torch.nn.init.zeros_(silent.out.weight), torch.nn.init.zeros_(silent.out.bias)
     smith = Smith()
     smith.fit(recs)
-    assert np.allclose(silent.predict(rec, t, 48), smith.predict(rec, t, 48))
+    assert np.allclose(silent.predict(rec, t, last_seen), smith.predict(rec, t, last_seen))
 
 
 def test_training_reduces_the_loss(recs: list[Recording]) -> None:

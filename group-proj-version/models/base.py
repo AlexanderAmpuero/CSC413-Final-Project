@@ -13,8 +13,8 @@ class Model(nn.Module, ABC):
         """Set whatever is computed from the training recordings without gradient descent."""
 
     @abstractmethod
-    def predict(self, rec: Recording, t: np.ndarray, gap: int) -> np.ndarray:
-        """Positions at frames t + HORIZON, (len(t), joints), from readings up to t - gap and commands up to t."""
+    def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
+        """Positions at frames t + HORIZON, (len(t), joints). last_seen[:, j] is the frame of joint j's newest reading."""
 
     def loss(self, batch: list[Recording]) -> Tensor:
         """Training loss on a batch. Models with trainable parameters override this."""

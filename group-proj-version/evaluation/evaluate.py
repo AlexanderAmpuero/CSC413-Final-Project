@@ -19,7 +19,8 @@ def evaluate(model: Model, recordings: list[Recording], gaps: list[int]) -> Scor
     for rec in recordings:
         t = eval_frames(rec, max(gaps))
         for gap in gaps:
-            error = np.degrees(model.predict(rec, t, gap) - rec.pos[t + HORIZON])
+            last_seen = np.repeat((t - gap)[:, None], rec.pos.shape[1], axis=1)
+            error = np.degrees(model.predict(rec, t, last_seen) - rec.pos[t + HORIZON])
             task = scores[gap].setdefault(rec.task, {"sse": 0.0, "n": 0})
             task["sse"] += float((error**2).sum())
             task["n"] += error.size
