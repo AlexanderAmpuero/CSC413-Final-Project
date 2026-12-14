@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 import numpy as np
 from torch import Tensor, nn
 
-from data.recordings import Recording
+from data.dataset import Recording # Attribute only
 
 
 class Model(nn.Module, ABC):

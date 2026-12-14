@@ -2,14 +2,13 @@
 import numpy as np
 import torch
 
-from data.dataset import HORIZON
-from data.recordings import Recording
+from data.dataset import HORIZON, Recording
 from models.base import Model
 
 MAX_LAG = HORIZON + 12
-LAG_FIT_GAPS = (0, 12, 24)
+#LAG_FIT_GAPS = (0, 12, 24)
 
-
+#Helpers
 def lagged_command(rec: Recording, lag: list[int]) -> np.ndarray:
     """c_j(tau - lag_j) for every frame tau, (frames, joints); the first command is held before frame 0."""
     tau = np.arange(len(rec.cmd))
@@ -20,6 +19,7 @@ def lookup_joint_reading(x: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
     return np.take_along_axis(x, last_seen, axis=0)
 
 
+#Baseline models
 class Hold(Model):
     """q(last_seen)"""
 
@@ -50,10 +50,9 @@ class Smith(Model):
             self.lag.fill_(k)
             sse[k] = 0
             for rec in train:
-                t = np.arange(max(LAG_FIT_GAPS), len(rec.pos) - HORIZON)
-                for gap in LAG_FIT_GAPS:
-                    last_seen = np.repeat((t - gap)[:, None], len(self.lag), axis=1)
-                    sse[k] += ((self.predict(rec, t, last_seen) - rec.pos[t + HORIZON]) ** 2).sum(0)
+                t = np.arange(len(rec.pos) - HORIZON)
+                last_seen = np.repeat(t[:, None], len(self.lag), axis=1)
+                sse[k] += ((self.predict(rec, t, last_seen) - rec.pos[t + HORIZON]) ** 2).sum(0)
         self.lag.copy_(torch.from_numpy(sse.argmin(0)))
 
     def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:

@@ -1,12 +1,4 @@
 """Stale-innovation predictor.
-
-q_hat(t + H) = m(t + H) + g(age) * (q(last_seen) - m(last_seen)),   age = t + H - last_seen
-m(tau)       = c(tau - lag) + e_hat(tau)            anchor: lagged command plus a GRU's estimate, from
-                                                    commands up to tau - H, of e(tau) = q(tau) - c(tau - lag)
-g(k)         = least-squares coefficient of q(tau) - m(tau) on its value k frames earlier, clipped to [0, 1]
-
-g = 1 is a Smith predictor with a learned anchor; g = 0 is open loop.
-Padding of variable-length recordings follows collate_batch in CSC413 Lab 10 (torch.nn.utils.rnn.pad_sequence).
 """
 from copy import deepcopy
 
@@ -15,8 +7,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn.utils.rnn import pad_sequence
 
-from data.dataset import HORIZON
-from data.recordings import Recording
+from data.dataset import HORIZON, Recording
 from models.base import Model
 from models.baselines import Smith, lagged_command, lookup_joint_reading
 
@@ -25,7 +16,7 @@ STEP_SCALE = 0.01  # radians
 
 
 class StaleInnovation(Model):
-    def __init__(self, joints: int = 4, servos: int = 5, hidden: int = 96, max_age: int = 160) -> None:
+    def __init__(self, joints: int = 4, servos: int = 5, hidden: int = 96, max_age: int = 400) -> None:
         super().__init__()
         self.gru = nn.GRU(2 * servos, hidden, num_layers=2, batch_first=True, dropout=0.1)
         self.out = nn.Linear(hidden, joints)
@@ -104,6 +95,6 @@ class StaleInnovation(Model):
 
     def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
         m = self.anchor(rec)
-        age = t[:, None] + HORIZON - last_seen
+        age = np.clip(t[:, None] + HORIZON - last_seen, 0, len(self.gain) - 1) #
         g = np.take_along_axis(self.gain.double().cpu().numpy(), age, axis=0)
         return m[t + HORIZON] + g * (lookup_joint_reading(rec.pos, last_seen) - lookup_joint_reading(m, last_seen))
