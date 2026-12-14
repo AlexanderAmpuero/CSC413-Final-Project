@@ -11,11 +11,11 @@ from torch.utils.data import Dataset
 
 DATA = Path(__file__).parent / "raw_data" / "open-mani-x"
 
-HISTORY = 120 # input frames amounting to 2 seconds of history
+HISTORY = 240
 HORIZON = 6 # predict this many frames ahead (about 100 ms)
 FRAME_SECONDS = 0.017
 MAX_TRAIN_GAP = 24 # longest dropout seen in training (about 400 ms)
-TEST_GAPS = (0, 24, 48, 72) # 48 and 72 are longer than anything in training—may change it. 0 for sanity check
+TEST_GAPS = (0, 24, 48, 72) # 48 and 72 are longer than anything in training, 0 is a sanity check
 
 # 15 sensor channels (lost during a dropout), then 5 commands are always available
 COLUMNS = [f"{name}{j}" for name in ("pos", "vel", "current", "goal_pos") for j in range(1, 6)]
