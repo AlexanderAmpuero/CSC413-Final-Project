@@ -1,33 +1,36 @@
-"""Train and test StaleInnovation on one fold. From group-proj-version/:
+"""Train and test StaleInnovation on one split of one dataset. From group-proj-version/:
 
-    python -m experiments.stale_innovation --fold 0 --seed 0
+    python -m experiments.stale_innovation --dataset omx --split fold0 --seed 0
+    python -m experiments.stale_innovation --dataset so101 --split 200g --seed 0
 
-1. Deal the training motions into 4 groups; train one model per group on the other 3 (train_model, with the
-   group as validation data).
+1. Deal the training recordings into 4 groups (DATASETS[...].groups); train one model per group on the
+   other 3 (train_model, with the group as validation data).
 2. E* = epoch count with the lowest validation loss pooled over the 4 groups.
 3. Fit the gain on the E* checkpoints' anchors, each on the group its model did not see.
 4. Train the final model on all training recordings for E* epochs.
-5. Score it and the baselines on the fold's test tasks.
+5. Score the dataset's policies (DATASETS[...].policies) on the split's test tasks.
 
-Writes results/stale_innovation/fold{F}_seed{S}.json and .pt (state_dict).
+Writes results/stale_innovation/{dataset}/{split}_seed{S}.json and .pt (state_dict).
 """
 import argparse
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import torch
 
-from data.dataset import FRAME_SECONDS, HORIZON, TEST_GAPS
-from data.recordings import Recording, family, load_omx
+from data.dataset import FOLDS, FRAME_SECONDS, HORIZON, TEST_GAPS
+from data.recordings import SO101_PAYLOADS, Recording, Split, family, load_omx, load_so101
 from models.base import Model
 from models.baselines import DeadReckoning, Hold, Smith
 from evaluation.evaluate import evaluate, rmse
 from models.stale_innovation import WARMUP, StaleInnovation
 from models.train import DEVICE, train_model
 
-OUT = Path(__file__).parent.parent / "results" / "stale_innovation"
+RESULTS = Path(__file__).parent.parent / "results" / "stale_innovation"
 GROUPS = 4
 
 
@@ -39,6 +42,53 @@ def motion_groups(recordings: list[Recording], fold: int) -> np.ndarray:
     return np.array([group[family(r.task)] for r in recordings])
 
 
+def payload_groups(recordings: list[Recording], held_out: str) -> np.ndarray:
+    """Group number of each recording by its payload, the last part of the task name."""
+    payloads = sorted({r.task.rsplit("_", 1)[1] for r in recordings})
+    assert len(payloads) == GROUPS and held_out not in payloads, payloads
+    return np.array([payloads.index(r.task.rsplit("_", 1)[1]) for r in recordings])
+
+
+def fitted_smith(model: StaleInnovation, recs: list[Recording]) -> Smith:
+    smith = Smith(recs[0].pos.shape[1])
+    smith.fit(recs)
+    return smith
+
+
+POLICIES: dict[str, Callable[[StaleInnovation, list[Recording]], Model]] = {
+    "hold": lambda model, recs: Hold(),
+    "dead_reckoning": lambda model, recs: DeadReckoning(),
+    "smith": fitted_smith,
+    "open_loop": lambda model, recs: model.with_gain(0.0),
+    "neural_smith": lambda model, recs: model.with_gain(1.0),
+    "stale_innovation": lambda model, recs: model,
+}
+
+
+@dataclass(frozen=True)
+class Dataset:
+    splits: dict[str, object]  # split name -> argument of load and groups
+    load: Callable[[object], Split]
+    groups: Callable[[list[Recording], object], np.ndarray]
+    policies: tuple[str, ...]
+
+
+DATASETS = {
+    "omx": Dataset(
+        splits={f"fold{f}": f for f in range(len(FOLDS))},
+        load=load_omx,
+        groups=motion_groups,
+        policies=("hold", "dead_reckoning", "smith", "open_loop", "neural_smith", "stale_innovation"),
+    ),
+    "so101": Dataset(
+        splits={p: p for p in SO101_PAYLOADS},
+        load=load_so101,
+        groups=payload_groups,
+        policies=("hold", "dead_reckoning", "smith", "open_loop", "neural_smith", "stale_innovation"),
+    ),
+}
+
+
 def new_model(recordings: list[Recording], max_age: int, seed: int) -> StaleInnovation:
     torch.manual_seed(seed)
     model = StaleInnovation(recordings[0].pos.shape[1], recordings[0].cmd_all.shape[1], max_age=max_age)
@@ -48,9 +98,11 @@ def new_model(recordings: list[Recording], max_age: int, seed: int) -> StaleInno
 
 def main(args: argparse.Namespace) -> None:
     started = time.time()
-    train, val, test = load_omx(args.fold)
-    recs = train + val  # the validation repetitions are training tasks; model selection uses held-out motions
-    group = motion_groups(recs, args.fold)
+    dataset = DATASETS[args.dataset]
+    key = dataset.splits[args.split]
+    train, val, test = dataset.load(key)
+    recs = train + val  # the validation repetitions are training tasks; model selection uses held-out groups
+    group = dataset.groups(recs, key)
     max_age = max(args.gaps + args.long_gaps) + HORIZON
 
     histories = []
@@ -77,33 +129,25 @@ def main(args: argparse.Namespace) -> None:
     gain_raw = model.fit_gain(recs, anchors)
     model.eval()
 
-    smith = Smith(recs[0].pos.shape[1])
-    smith.fit(recs)
-    models: dict[str, Model] = {
-        "hold": Hold(),
-        "dead_reckoning": DeadReckoning(),
-        "smith": smith,
-        "open_loop": model.with_gain(0.0),
-        "neural_smith": model.with_gain(1.0),
-        "stale_innovation": model,
-    }
+    models = {name: POLICIES[name](model, recs) for name in dataset.policies}
     scores = {name: evaluate(m, test, args.gaps) for name, m in models.items()}
     scores_long = {name: evaluate(m, test, args.long_gaps) for name, m in models.items()}
 
     result = dict(
-        fold=args.fold, seed=args.seed, device=str(DEVICE), seconds=time.time() - started,
+        dataset=args.dataset, split=args.split, seed=args.seed, device=str(DEVICE), seconds=time.time() - started,
         params=sum(p.numel() for p in model.parameters()), max_epochs=args.epochs, best_epochs=best_epochs,
         lag=model.lag.tolist(), gaps=args.gaps, long_gaps=args.long_gaps, frame_seconds=FRAME_SECONDS,
         train_recordings=len(recs), test_tasks=sorted({r.task for r in test}),
         val_loss=val_loss, cv_train_loss=[h["train_loss"] for h in histories], final_train_loss=final["train_loss"],
         gain=model.gain.tolist(), gain_raw=gain_raw.tolist(), scores=scores, scores_long=scores_long,
     )
-    OUT.mkdir(parents=True, exist_ok=True)
-    stem = OUT / f"fold{args.fold}_seed{args.seed}"
+    name = f"{args.split}_seed{args.seed}"
+    stem = RESULTS / args.dataset / name
+    stem.parent.mkdir(parents=True, exist_ok=True)
     stem.with_suffix(".json").write_text(json.dumps(result, indent=1))
     torch.save(model.state_dict(), stem.with_suffix(".pt"))
 
-    print(f"fold {args.fold} seed {args.seed}: E* = {best_epochs}, lag = {result['lag']}, {result['params']} parameters, {result['seconds']:.0f} s on {DEVICE}")
+    print(f"{name}: E* = {best_epochs}, lag = {result['lag']}, {result['params']} parameters, {result['seconds']:.0f} s on {DEVICE}")
     print("RMSE (degrees) at gap | " + " | ".join(f"{g:5d}" for g in args.gaps + args.long_gaps))
     for name in models:
         cells = [rmse(scores[name], g) for g in args.gaps] + [rmse(scores_long[name], g) for g in args.long_gaps]
@@ -112,9 +156,13 @@ def main(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--fold", type=int, default=0)
+    parser.add_argument("--dataset", choices=DATASETS, default="omx")
+    parser.add_argument("--split", default="fold0", help="a key of DATASETS[dataset].splits, e.g. fold0 or 200g")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=150)
     parser.add_argument("--gaps", type=int, nargs="+", default=list(TEST_GAPS))
     parser.add_argument("--long_gaps", type=int, nargs="+", default=[100, 150])
-    main(parser.parse_args())
+    args = parser.parse_args()
+    if args.split not in DATASETS[args.dataset].splits:
+        parser.error(f"--split must be one of {list(DATASETS[args.dataset].splits)}")
+    main(args)
