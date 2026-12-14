@@ -29,11 +29,12 @@ from models.priors import PRIORS
 
 
 class WindowModel(Model):
-    def __init__(self, prior: str = "P1", joints: int = 4) -> None:
+    def __init__(self, prior: str = "P1", joints: int = 4, windows_per_recording: int = 16) -> None:
         super().__init__()
         self.prior = PRIORS[prior]
         self.inputs = self.prior.inputs # width of the windows forward receives
         self.joints = joints
+        self.windows_per_recording = windows_per_recording # training windows taken from each recording per batch
         self.register_buffer("feature_mean", torch.zeros(len(COLUMNS)))
         self.register_buffer("feature_std", torch.ones(len(COLUMNS)))
 
@@ -47,35 +48,41 @@ class WindowModel(Model):
         self.feature_mean.copy_(torch.as_tensor(mean))
         self.feature_std.copy_(torch.as_tensor(std))
 
+    def scaled(self, rec: Recording) -> np.ndarray:
+        """Every channel of the recording, normalized, with the padding make_window expects."""
+        return scale(rec.raw, self.feature_mean.cpu().numpy(), self.feature_std.cpu().numpy())
+
     def windows(self, rec: Recording, t: np.ndarray, gap: int) -> Tensor:
         """(len(t), HISTORY, inputs) windows ending at frames t, the last `gap` frames without readings."""
-        scaled = scale(rec.raw, self.feature_mean.cpu().numpy(), self.feature_std.cpu().numpy())
+        scaled = self.scaled(rec)
         windows = [make_window(scaled, frame, gap)[:, : self.inputs] for frame in t]
         return torch.as_tensor(np.stack(windows), device=self.feature_mean.device)
 
     def loss(self, batch: list[Recording]) -> Tensor:
-        """MSE of target - anchor at one frame and gap per recording.
+        """MSE of target - anchor over windows from every recording of the batch.
 
-        Training: a random frame and a random gap up to MAX_TRAIN_GAP.
-        Evaluation: the middle frame, with gaps spread over 0..MAX_TRAIN_GAP so the loss is the same every time.
+        Training: windows_per_recording random frames, each with a random gap up to MAX_TRAIN_GAP.
+        Evaluation: one window, the middle frame, with gaps spread over 0..MAX_TRAIN_GAP so the loss is the same every time.
         """
         windows = []
         targets = []
         for index, rec in enumerate(batch):
+            scaled = self.scaled(rec)
             first_t = max(TEST_GAPS)
             stop_t = len(rec.pos) - HORIZON
             if self.training:
-                t = int(torch.randint(first_t, stop_t, ()))
-                gap = int(torch.randint(MAX_TRAIN_GAP + 1, ()))
+                frames = torch.randint(first_t, stop_t, (self.windows_per_recording,)).tolist()
+                gaps = torch.randint(MAX_TRAIN_GAP + 1, (self.windows_per_recording,)).tolist()
             else:
-                t = first_t + (stop_t - first_t - 1) // 2
-                gap = round(index * MAX_TRAIN_GAP / max(len(batch) - 1, 1))
+                frames = [first_t + (stop_t - first_t - 1) // 2]
+                gaps = [round(index * MAX_TRAIN_GAP / max(len(batch) - 1, 1))]
 
-            frame = np.array([t])
-            windows.append(self.windows(rec, frame, gap))
-            targets.append(rec.pos[t + HORIZON] - self.prior.anchor.predict(rec, frame, gap)[0])
+            for t, gap in zip(frames, gaps):
+                windows.append(make_window(scaled, t, gap)[:, : self.inputs])
+                anchor = self.prior.anchor.predict(rec, np.array([t]), gap)[0]
+                targets.append(rec.pos[t + HORIZON] - anchor)
 
-        x = torch.cat(windows)
+        x = torch.as_tensor(np.stack(windows), device=self.feature_mean.device)
         target = torch.as_tensor(np.stack(targets), dtype=torch.float32, device=x.device)
         return F.mse_loss(self(x), target)
 
