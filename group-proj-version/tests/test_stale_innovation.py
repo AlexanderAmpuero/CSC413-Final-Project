@@ -45,6 +45,15 @@ def test_anchor_reads_no_position(model: StaleInnovation, recs: list[Recording])
     assert np.array_equal(model.anchor(rec), model.anchor(moved))
 
 
+def test_anchor_is_the_same_in_train_mode(model: StaleInnovation, recs: list[Recording]) -> None:
+    # dropout would make each call different
+    model.train()
+    first = model.anchor(recs[0])
+    assert np.array_equal(first, model.anchor(recs[0]))
+    assert model.training
+    model.eval()
+
+
 def test_loss_ignores_padding(model: StaleInnovation, recs: list[Recording]) -> None:
     short = Recording("short", "train", recs[1].pos[:150], recs[1].cmd[:150], recs[1].cmd_all[:150])
     with torch.no_grad():

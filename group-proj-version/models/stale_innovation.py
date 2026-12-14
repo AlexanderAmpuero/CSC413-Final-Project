@@ -214,8 +214,13 @@ class StaleInnovation(CommandAnchor):
     @torch.no_grad()
     def anchor(self, rec: Recording) -> np.ndarray:
         """m(tau) for every frame, (frames, joints). e_hat of the first H frames repeats the first output."""
+        # dropout off, otherwise every call gives a slightly different answer. put the mode back after
+        was_training = self.training
+        self.eval()
+
         u = self.features(rec)[None]  # batch of one
         scaled = self(u)[0]
+        self.train(was_training)
 
         # row t holds e(t + H), move it H rows down so row tau holds e(tau)
         start = scaled[:1].expand(HORIZON, -1)
