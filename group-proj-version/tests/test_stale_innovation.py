@@ -6,7 +6,7 @@ import torch
 from data.dataset import HORIZON, Recording
 from models.baselines import Smith
 from evaluation.evaluate import eval_frames
-from models.stale_innovation import StaleInnovation
+from models.stale_innovation import CommandAnchor, LinearAnchor, StaleInnovation
 from models.train import train_model
 from tests.test_models import fake_recording, last_seen_with_gap
 
@@ -133,3 +133,21 @@ def test_variant_folds_hold_out_only_variants_with_siblings(fold: int) -> None:
     folds = variant_folds()
     assert {r.task for r in test} == {t for t, k in folds.items() if k == fold}
     assert sorted(folds.values()).count(fold) >= 6 and len(folds) == 25
+
+
+def test_command_anchor_with_unit_gain_is_smith(recs: list[Recording]) -> None:
+    smith, command = Smith(), CommandAnchor()
+    smith.fit(recs)
+    command.fit(recs)
+    rec, t = recs[0], eval_frames(recs[0])
+    last_seen = last_seen_with_gap(t, 24) - np.array([0, 3, 10, 50])
+    assert np.allclose(command.predict(rec, t, last_seen), smith.predict(rec, t, last_seen))
+
+
+def test_linear_anchor_fits_the_tracking_error(recs: list[Recording]) -> None:
+    command, linear = CommandAnchor(), LinearAnchor(ridge=1e-3)
+    command.fit(recs)
+    linear.fit(recs)
+    mse = lambda m: np.mean(np.concatenate([(r.pos - m.anchor(r))[LinearAnchor.SKIP :] ** 2 for r in recs]))
+    assert mse(linear) <= mse(command)
+    assert np.array_equal(linear.anchor(recs[0]), linear.anchor(Recording("x", "train", recs[0].pos + 1, recs[0].cmd, recs[0].cmd)))
