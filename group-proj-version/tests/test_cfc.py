@@ -3,8 +3,7 @@ import numpy as np
 import pytest
 import torch
 
-from data.dataset import CMD, COLUMNS, HORIZON, POS, SENSORS, Windows, normalization
-from data.recordings import ALL_CMD, Recording
+from data.dataset import ALL_CMD, CMD, COLUMNS, HORIZON, POS, SENSORS, Recording, Windows, normalization
 from evaluation.evaluate import eval_frames
 from models.cfc import CfcModel
 from models.train import train_model
@@ -32,13 +31,14 @@ def test_fit_matches_load_fold_normalization(model):
     np.testing.assert_allclose(model.feature_std.numpy(), std, rtol=1e-6)
 
 
+
 def last_seen_with_gap(t, frames):
     return np.repeat((np.asarray(t) - frames)[:, None], 4, axis=1)
 
 
 def test_predict_shape(model):
     rec = fake_omx(9)
-    t = eval_frames(rec, 24)
+    t = eval_frames(rec)
     assert model.predict(rec, t, last_seen_with_gap(t, 24)).shape == (len(t), 4)
 
 

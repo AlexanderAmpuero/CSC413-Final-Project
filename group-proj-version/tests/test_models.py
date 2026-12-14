@@ -4,8 +4,7 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from data.dataset import HORIZON
-from data.recordings import Recording
+from data.dataset import HORIZON, Recording
 from models.base import Model
 from models.baselines import DeadReckoning, Hold, Smith, lagged_command
 from evaluation.evaluate import eval_frames, evaluate, rmse
@@ -60,18 +59,32 @@ def test_smith_recovers_the_lag(recs: list[Recording]) -> None:
     smith = Smith()
     smith.fit(recs)
     assert smith.lag.tolist() == [7, 7, 7, 7]
-    t = eval_frames(recs[0], 72)
+    t = eval_frames(recs[0])
     c = lagged_command(recs[0], [7] * 4)
     assert np.allclose(smith.predict(recs[0], t, last_seen_with_gap(t, 0)), recs[0].pos[t] + c[t + HORIZON] - c[t])
     assert np.allclose(DeadReckoning().predict(recs[0], t, last_seen_with_gap(t, 0)), recs[0].pos[t])
     assert np.allclose(Hold().predict(recs[0], t, last_seen_with_gap(t, 24)), recs[0].pos[t - 24])
 
 
+def test_baselines_read_each_joint_at_its_own_frame(recs: list[Recording]) -> None:
+    rec, t = recs[0], eval_frames(recs[0])
+    last_seen = last_seen_with_gap(t, 0) - np.array([0, 3, 10, 50])
+    smith = Smith()
+    smith.fit(recs)
+    for model in (Hold(), DeadReckoning(), smith):
+        p = model.predict(rec, t, last_seen)
+        for j in range(4):
+            assert np.allclose(p[:, j], model.predict(rec, t, last_seen_with_gap(t, t[0] - last_seen[0, j]))[:, j])
+
+
 def test_evaluate(recs: list[Recording]) -> None:
-    scores = evaluate(Hold(), recs, [0, 24, 72])
-    assert set(scores[0]) == {"fake0", "fake1"}
-    assert sum(t["n"] for t in scores[72].values()) == 6 * (400 - 72 - HORIZON) * 4
-    assert rmse(scores, 0) < rmse(scores, 24) < rmse(scores, 72)
+    scores = evaluate(Hold(), recs, ["full", "gap24", "gap72"])
+    assert set(scores["full"]) == {"fake0", "fake1"}
+    assert sum(t["n"] for t in scores["gap72"].values()) == 6 * len(eval_frames(recs[0])) * 4
+    assert rmse(scores, "full") < rmse(scores, "gap24") < rmse(scores, "gap72")
+    # no gap ends with every reading on time; a fixed 24-frame lag ends a gap at every frame
+    assert sum(t["n_end"] for t in scores["full"].values()) == 0
+    assert all(t["n_end"] == t["n"] for t in scores["gap24"].values())
 
 
 def test_train_model(recs: list[Recording]) -> None:

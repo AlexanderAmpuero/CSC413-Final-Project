@@ -3,8 +3,7 @@ import numpy as np
 import pytest
 import torch
 
-from data.dataset import HORIZON
-from data.recordings import Recording
+from data.dataset import HORIZON, Recording
 from models.baselines import Smith
 from evaluation.evaluate import eval_frames
 from models.stale_innovation import StaleInnovation
@@ -68,7 +67,7 @@ def test_gain_recovers_a_known_decay() -> None:
 
 def test_predict_special_cases(model: StaleInnovation, recs: list[Recording]) -> None:
     rec = recs[0]
-    t, m = eval_frames(rec, 72), model.anchor(rec)
+    t, m = eval_frames(rec), model.anchor(rec)
     last_seen = last_seen_with_gap(t, 48)
     open_loop, unit = model.with_gain(0.0).predict(rec, t, last_seen), model.with_gain(1.0).predict(rec, t, last_seen)
     assert np.array_equal(open_loop, m[t + HORIZON])
@@ -83,6 +82,14 @@ def test_predict_special_cases(model: StaleInnovation, recs: list[Recording]) ->
     assert np.allclose(silent.predict(rec, t, last_seen), smith.predict(rec, t, last_seen))
 
 
+def test_gain_is_read_at_each_joints_age(model: StaleInnovation, recs: list[Recording]) -> None:
+    rec, t = recs[0], eval_frames(recs[0])
+    last_seen = last_seen_with_gap(t, 0) - np.array([0, 10, 40, 90])
+    p = model.predict(rec, t, last_seen)
+    for j, k in enumerate([0, 10, 40, 90]):
+        assert np.allclose(p[:, j], model.predict(rec, t, last_seen_with_gap(t, k))[:, j])
+
+
 def test_training_reduces_the_loss(recs: list[Recording]) -> None:
     torch.manual_seed(0)
     model = StaleInnovation(joints=4, servos=4, hidden=16)
@@ -91,14 +98,38 @@ def test_training_reduces_the_loss(recs: list[Recording]) -> None:
     assert history["train_loss"][-1] < history["train_loss"][0] and len(history["checkpoints"]) == 2
 
 
-@pytest.mark.parametrize("name", ["omx", "so101"])
+@pytest.mark.parametrize("name", ["omx", "omx_variant", "omx_repetition", "so101", "so101_payload", "so101_repetition"])
 def test_every_split_groups_its_training_recordings(name: str) -> None:
-    from experiments.stale_innovation import DATASETS, GROUPS, POLICIES
+    from data.dataset import DATASETS, GROUPS, family
 
     dataset = DATASETS[name]
-    assert set(dataset.policies) <= set(POLICIES)
     for key in dataset.splits.values():
         train, val, test = dataset.load(key)
         recs = train + val
         group = dataset.groups(recs, key)
-        assert set(group) == set(range(GROUPS)) and not {r.task for r in recs} & {r.task for r in test}
+        assert set(group) == set(range(GROUPS))
+        if not name.endswith("repetition"):
+            assert not {r.task for r in recs} & {r.task for r in test}
+        if name == "omx":  # no motion family on both sides of the split
+            assert not {family(r.task) for r in recs} & {family(r.task) for r in test}
+        if name == "so101":
+            assert len({r.task.rsplit("_", 1)[0] for r in test}) == 1
+        if name == "omx_variant":  # every held-out variant has a sibling in training, and so does each group
+            assert {family(r.task) for r in test} <= {family(r.task) for r in recs}
+            for k in range(GROUPS):
+                held = {r.task for r, g in zip(recs, group) if g == k}
+                kept = {r.task for r, g in zip(recs, group) if g != k}
+                assert {family(t) for t in held} <= {family(t) for t in kept}
+        if name.endswith("repetition"):  # every task on both sides, every task in every group
+            assert {r.split for r in test} == {"test"} and {r.task for r in test} == {r.task for r in recs}
+            assert all({g for r, g in zip(recs, group) if r.task == t} == set(range(GROUPS)) for t in {r.task for r in recs})
+
+
+@pytest.mark.parametrize("fold", range(4))
+def test_variant_folds_hold_out_only_variants_with_siblings(fold: int) -> None:
+    from data.dataset import family, load_omx_variants, variant_folds
+
+    train, val, test = load_omx_variants(fold)
+    folds = variant_folds()
+    assert {r.task for r in test} == {t for t, k in folds.items() if k == fold}
+    assert sorted(folds.values()).count(fold) >= 6 and len(folds) == 25
