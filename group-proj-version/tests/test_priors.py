@@ -4,13 +4,13 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from data.dataset import CMD, COLUMNS, HORIZON, POS, SENSORS, Windows
-from data.recordings import ALL_CMD, Recording
+from data.dataset import ALL_CMD, CMD, COLUMNS, HORIZON, POS, SENSORS, Recording, Windows
 from evaluation.evaluate import eval_frames
 from models.baselines import DeadReckoning, Hold
 from models.priors import PRIORS
 from models.train import train_model
 from models.window_model import WindowModel
+from tests.test_models import last_seen_with_gap
 
 
 def fake_omx(seed: int, frames: int = 300) -> Recording:
@@ -58,7 +58,7 @@ def test_network_sees_the_prior_columns_of_windows(prior: str, recs: list[Record
     model.fit(recs)
     windows = Windows([rec.raw], model.feature_mean.numpy(), model.feature_std.numpy(), gap)
     x, *_ = windows[windows.index.index((0, t))]
-    model.predict(rec, np.array([t]), gap)
+    model.predict(rec, np.array([t]), last_seen_with_gap(np.array([t]), gap))
     seen = model.seen[0][0].numpy()
     assert seen.shape[1] == PRIORS[prior].inputs
     np.testing.assert_allclose(seen, x[:, : PRIORS[prior].inputs], atol=1e-5)
@@ -67,7 +67,7 @@ def test_network_sees_the_prior_columns_of_windows(prior: str, recs: list[Record
 def test_p0_never_sees_the_command_change(recs: list[Recording]) -> None:
     model = Zero("P0")
     model.fit(recs)
-    model.predict(fake_omx(9), np.array([150]), 24)
+    model.predict(fake_omx(9), np.array([150]), last_seen_with_gap(np.array([150]), 24))
     assert model.seen[0].shape[-1] == 22 # columns 22-25 hold the command change
 
 
@@ -76,9 +76,10 @@ def test_zero_network_gives_the_anchor(prior: str, baseline, recs: list[Recordin
     model = Zero(prior)
     model.fit(recs)
     rec = fake_omx(9)
-    t = eval_frames(rec, 72)
+    t = eval_frames(rec)
     for gap in (0, 24, 72):
-        np.testing.assert_allclose(model.predict(rec, t, gap), baseline.predict(rec, t, gap))
+        last_seen = last_seen_with_gap(t, gap)
+        np.testing.assert_allclose(model.predict(rec, t, last_seen), baseline.predict(rec, t, last_seen))
 
 
 @pytest.mark.parametrize("prior", PRIORS)
@@ -90,7 +91,7 @@ def test_trains_at_every_prior(prior: str, recs: list[Recording]) -> None:
     assert np.isfinite(history["train_loss"]).all() and np.isfinite(list(history["val_loss"].values())).all()
 
     rec, gap, t = fake_omx(9), 24, np.array([150])
-    before = model.predict(rec, t, gap)
+    before = model.predict(rec, t, last_seen_with_gap(t, gap))
     rec.raw[t[0] - gap + 1 : t[0] + HORIZON + 1, SENSORS] += 5.0 # readings inside the gap must not matter
     rec.pos[t[0] - gap + 1 :] += 5.0
-    np.testing.assert_allclose(model.predict(rec, t, gap), before, atol=1e-6)
+    np.testing.assert_allclose(model.predict(rec, t, last_seen_with_gap(t, gap)), before, atol=1e-6)

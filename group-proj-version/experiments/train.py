@@ -43,7 +43,7 @@ def build(name, recs, cfg):
     if name == "cfc":
         backbone = {"backbone_activation": "silu", "backbone_units": cfg["backbone_units"], "backbone_layers": 2,
                     "backbone_dr": cfg["dropout"], "init": 1.0}
-        return CfcModel(cfg["hidden"], backbone)
+        return CfcModel(hidden_size=cfg["hidden"], hparams=backbone)
     return StaleInnovation(recs[0].pos.shape[1], recs[0].cmd_all.shape[1], cfg["hidden"])
 
 
