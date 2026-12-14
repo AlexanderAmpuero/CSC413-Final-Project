@@ -3,6 +3,7 @@
 python -m evaluation.evaluate --dataset omx --split fold0 --seed 0   (run experiments/train.py first)
 """
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from data.dataset import (AGE_CONDITIONS, DATASETS, GROUPS, HISTORY, HORIZON, TE
                           draw_last_seen, load_split)
 
 from experiments.train import DEFAULTS, build, checkpoint
-from models.baselines import DeadReckoning, Hold, Smith
+from models.baselines import DeadReckoning, Hold, KalmanBaseline, Smith
 from models.stale_innovation import CommandAnchor, LinearAnchor, StaleInnovation
 from models.train import DEVICE
 
@@ -157,13 +158,29 @@ def main(args):
     recs = train + val
     joints = recs[0].pos.shape[1]
 
+    # classical baselines
     smith = Smith(joints)
     smith.fit(recs)
+    models = {"hold": Hold(), "dead_reckoning": DeadReckoning(), "smith": smith}
 
     group = cross_fit_groups(args.dataset, args.split, recs)
     anchors, fitted = fit_anchors(recs, group)
 
-    models = {"hold": Hold(), "dead_reckoning": DeadReckoning(), "smith": smith}
+    # the Kalman baseline needs pykalman (pip install pykalman), so it is left out without it
+    if importlib.util.find_spec("pykalman") is None:
+        print("pykalman is not installed, skipping the Kalman baseline")
+    else:
+        kalman = KalmanBaseline()
+        kalman.fit(recs)
+        models["kalman"] = kalman
+        fitted["kalman"] = {
+            "delay": [p.delay for p in kalman.params],
+            "phi": [p.phi for p in kalman.params],
+            "kappa": [p.kappa for p in kalman.params],
+            "observation_variance": [p.observation_variance for p in kalman.params],
+            "process_covariance": [p.process_covariance.tolist() for p in kalman.params],
+        }
+
     models.update(anchors)
 
     # trained models, if there is a checkpoint for this split
