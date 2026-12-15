@@ -5,6 +5,7 @@ python -m evaluation.evaluate --dataset omx --split fold0 --seed 0   (run experi
 import argparse
 import importlib.util
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -13,8 +14,10 @@ import torch
 from data.dataset import (AGE_CONDITIONS, DATASETS, GROUPS, HISTORY, HORIZON, TEST_CONDITIONS, cross_fit_groups,
                           draw_last_seen, load_split)
 
-from experiments.train import DEFAULTS, build, checkpoint
+from evaluation import plots
+from experiments.train import DEFAULTS, WINDOW_MODELS, build, checkpoint
 from models.baselines import DeadReckoning, Hold, KalmanBaseline, Smith
+from models.priors import PRIORS
 from models.stale_innovation import CommandAnchor, LinearAnchor, StaleInnovation
 from models.train import DEVICE
 
@@ -43,7 +46,9 @@ def evaluate(model, recordings, conditions):
             last_seen = draw_last_seen(len(rec.pos), condition, rng)[:, :joints]
             t = eval_frames(rec)
 
+            started = time.perf_counter()
             pred = model.predict(rec, t, last_seen[t])
+            seconds = time.perf_counter() - started # the model's cost, without drawing the dropouts
             squared = np.degrees(pred - rec.pos[t + HORIZON]) ** 2
 
             # end of a gap = the reading is old and a new one arrives on the next frame
@@ -51,7 +56,8 @@ def evaluate(model, recordings, conditions):
             arrives = last_seen[t + 1] > last_seen[t]
             end = old & arrives
 
-            task = scores[condition].setdefault(rec.task, {"sse": 0.0, "n": 0, "sse_end": 0.0, "n_end": 0})
+            task = scores[condition].setdefault(rec.task, {"sse": 0.0, "n": 0, "sse_end": 0.0, "n_end": 0, "seconds": 0.0})
+            task["seconds"] += seconds
             task["sse"] += float(squared.sum())
             task["n"] += squared.size
             task["sse_end"] += float(squared[end].sum())
@@ -139,9 +145,9 @@ def load_trained(name, args, recs):
 
     state = torch.load(path.with_suffix(".pt"), map_location="cpu")
     saved = json.loads(path.with_suffix(".json").read_text())
-    cfg = saved.get("config", DEFAULTS[name])
+    cfg = saved.get("config", DEFAULTS[name.split("/")[0]])
 
-    if name == "cfc":
+    if name.split("/")[0] in WINDOW_MODELS:
         model = build(name, recs, cfg)
     else:
         # the max age comes from the saved gain
@@ -190,13 +196,20 @@ def main(args):
         models["neural_smith"] = si.with_gain(1.0)
         models["open_loop"] = si.with_gain(0.0)
 
-    cfc = load_trained("cfc", args, recs)
-    if cfc is not None:
-        models["cfc"] = cfc
+    for window_model in WINDOW_MODELS:
+        for prior in PRIORS:
+            model = load_trained(f"{window_model}/{prior}", args, recs)
+            if model is not None:
+                models[f"{window_model}_{prior}"] = model
 
     scores = {}
+    cost = {}
     for name, model in models.items():
         scores[name] = evaluate(model, test, args.conditions)
+        tasks = [task for by_task in scores[name].values() for task in by_task.values()]
+        cost[name] = {"params": sum(p.numel() for p in model.parameters()),
+                      "seconds": sum(task["seconds"] for task in tasks),
+                      "predictions": sum(task["n"] for task in tasks) // joints}
 
     result = {
         "dataset": args.dataset,
@@ -206,6 +219,7 @@ def main(args):
         "test_tasks": sorted({r.task for r in test}),
         "fitted": fitted,
         "scores": scores,
+        "cost": cost,
     }
     out = OUT / args.dataset / f"{args.split}_seed{args.seed}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -215,6 +229,9 @@ def main(args):
     for name in models:
         row = [f"{rmse(scores[name], c):9.3f}" for c in args.conditions]
         print(f"{name:>17} |", " | ".join(row))
+
+    if args.dataset == "omx":
+        plots.main() # figures and cost table from every saved omx evaluation
 
 
 if __name__ == "__main__":
