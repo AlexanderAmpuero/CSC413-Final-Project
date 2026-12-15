@@ -2,6 +2,8 @@
 
 python -m experiments.train --model stale_innovation --dataset omx --split fold0 --seed 0
 python -m experiments.train --model cfc --dataset omx --split fold0 --sweep
+python -m experiments.train --model cfc --prior P2 --dataset omx --split fold0  # prior levels: models/priors.py
+python -m experiments.train --model gru --prior P2 --dataset omx --split fold0  # same, with a GRU cell
 """
 import argparse, itertools, json, time
 from pathlib import Path
@@ -10,24 +12,30 @@ import torch
 
 from data.dataset import DATASETS, GROUPS, HORIZON, cross_fit_groups, load_split
 from models.cfc import CfcModel
+from models.gru import GruModel
+from models.priors import PRIORS
 from models.stale_innovation import WARMUP, StaleInnovation
 from models.train import DEVICE, train_model
 
 RESULTS = Path(__file__).parent.parent / "results"
-EPOCHS = {"stale_innovation": 150, "cfc": 600}  # upper limit epochs paired with early stopping
+EPOCHS = {"stale_innovation": 150, "cfc": 600, "gru": 600}  # upper limit epochs paired with early stopping
 
 DEFAULTS = {
     "stale_innovation": {"hidden": 96, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
     "cfc": {"hidden": 32, "backbone_units": 32, "dropout": 0.1, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
+    "gru": {"hidden": 37, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
 }
+WINDOW_MODELS = ("cfc", "gru") # trained at a prior level, saved as e.g. results/cfc/P2/...
 # --sweep 
 SWEEP = {
     "stale_innovation": {"hidden": [64, 96, 128], "lr": [1e-3, 2e-3, 4e-3], "weight_decay": [1e-4, 1e-3]},
     "cfc": {"hidden": [16, 32, 64], "backbone_units": [32, 64], "lr": [1e-3, 2e-3, 4e-3]},
+    "gru": {"hidden": [16, 32, 64], "lr": [1e-3, 2e-3, 4e-3]},
 }
 
 
 def checkpoint(model, dataset, split, seed):
+    # model is e.g. "stale_innovation", or "cfc/P2" for a window model at a prior level
     return RESULTS / model / dataset / f"{split}_seed{seed}"
 
 
@@ -40,10 +48,12 @@ def sweep_configs(model):
 
 
 def build(name, recs, cfg):
-    if name == "cfc":
+    if name.startswith("cfc"):
         backbone = {"backbone_activation": "silu", "backbone_units": cfg["backbone_units"], "backbone_layers": 2,
                     "backbone_dr": cfg["dropout"], "init": 1.0}
-        return CfcModel(hidden_size=cfg["hidden"], hparams=backbone)
+        return CfcModel(prior=cfg.get("prior", "P1"), hidden_size=cfg["hidden"], hparams=backbone)
+    if name.startswith("gru"):
+        return GruModel(prior=cfg.get("prior", "P1"), hidden_size=cfg["hidden"])
     return StaleInnovation(recs[0].pos.shape[1], recs[0].cmd_all.shape[1], cfg["hidden"])
 
 
@@ -106,26 +116,28 @@ def train_stale_innovation(recs, group, seed, epochs, configs):
     return final, record
 
 
-def probe_cfc(recs, group, seed, epochs, cfg):
+def probe_window_model(name, recs, group, seed, epochs, cfg):
     #pick epochs on group 0 then retrain on everything
     inside = [r for r, g in zip(recs, group) if g != 0]
     held = [r for r, g in zip(recs, group) if g == 0]
-    model = new_model("cfc", inside, cfg, 1000 * seed + 700)
+    model = new_model(name, inside, cfg, 1000 * seed + 700)
     h = fit(model, inside, held, cfg, epochs, val_every=10)
     best = min(h["val_loss"], key=h["val_loss"].get)
-    return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"]}
+    return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"],
+            "train_loss": h["train_loss"]}
 
 
-def train_cfc(recs, group, seed, epochs, configs):
+def train_window_model(name, recs, group, seed, epochs, configs):
     trials = []
     for cfg in configs:
-        trials.append(probe_cfc(recs, group, seed, epochs, cfg))
+        trials.append(probe_window_model(name, recs, group, seed, epochs, cfg))
         print(cfg, "E* =", trials[-1]["best_epochs"], "held out loss", round(trials[-1]["score"], 5))
     best = min(trials, key=lambda t: t["score"])
 
-    model = new_model("cfc", recs, best["config"], 1000 * seed + 701)
+    model = new_model(name, recs, best["config"], 1000 * seed + 701)
     hist = fit(model, recs, None, best["config"], best["best_epochs"], schedule_epochs=epochs)
     record = {"config": best["config"], "best_epochs": best["best_epochs"], "val_loss": best["val_loss"],
+              "probe_train_loss": best["train_loss"], # same run as val_loss, for the training curve
               "final_train_loss": hist["train_loss"], "sweep": summary(trials)}
     return model.eval(), record
 
@@ -141,15 +153,19 @@ def main(args):
     group = cross_fit_groups(args.dataset, args.split, recs)
     epochs = args.epochs or EPOCHS[args.model]
     configs = sweep_configs(args.model) if args.sweep else [DEFAULTS[args.model]]
+    if args.model in WINDOW_MODELS:
+        configs = [{**cfg, "prior": args.prior} for cfg in configs] # saved with the config, so evaluate rebuilds the same prior
 
-    trainer = train_cfc if args.model == "cfc" else train_stale_innovation
-    model, record = trainer(recs, group, args.seed, epochs, configs)
-    record.update(model=args.model, dataset=args.dataset, split=args.split, seed=args.seed, device=str(DEVICE),
+    if args.model in WINDOW_MODELS:
+        model, record = train_window_model(args.model, recs, group, args.seed, epochs, configs)
+    else:
+        model, record = train_stale_innovation(recs, group, args.seed, epochs, configs)
+    record.update(model=args.model, prior=args.prior if args.model in WINDOW_MODELS else None, dataset=args.dataset, split=args.split, seed=args.seed, device=str(DEVICE),
                   seconds=time.time() - t0, params=sum(p.numel() for p in model.parameters()), max_epochs=epochs,
                   train_recordings=len(recs), test_tasks=sorted({r.task for r in test}),
                   groups=[[r.task, int(g)] for r, g in zip(recs, group)])
 
-    out = checkpoint(args.model, args.dataset, args.split, args.seed)
+    out = checkpoint(f"{args.model}/{args.prior}" if args.model in WINDOW_MODELS else args.model, args.dataset, args.split, args.seed)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(model.state_dict(), out.with_suffix(".pt"))
     out.with_suffix(".json").write_text(json.dumps(record, indent=1))
@@ -158,13 +174,14 @@ def main(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--model", default="stale_innovation", choices=["stale_innovation", "cfc"])
+    p.add_argument("--model", default="stale_innovation", choices=["stale_innovation", *WINDOW_MODELS])
     p.add_argument("--dataset", default="omx", choices=DATASETS)
     p.add_argument("--split", default="fold0")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--epochs", type=int)  # 150 for stale_innovation, 600 for cfc if not given
     p.add_argument("--sweep", action="store_true")
+    p.add_argument("--prior", default="P1", choices=PRIORS) # window models only
     args = p.parse_args()
-    if args.model == "cfc" and args.dataset.startswith("so101"):
-        p.error("cfc only runs on omx")
+    if args.model in WINDOW_MODELS and args.dataset.startswith("so101"):
+        p.error(f"{args.model} only runs on omx")
     main(args)
