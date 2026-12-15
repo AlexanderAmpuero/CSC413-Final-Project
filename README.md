@@ -1,0 +1,115 @@
+# CSC413 Final Project: predicting a robot arm's joints from late sensor readings
+
+The code is in `group-proj-version/`. The figures in `group-proj-version/figures/` were made from a clean rebuild that followed the steps below.
+
+## 1. Clone
+
+```bash
+git clone https://github.com/AlexanderAmpuero/CSC413-Final-Project.git
+cd CSC413-Final-Project
+```
+
+## 2. Download the data
+
+Both datasets go in `downloads/`, which git ignores.
+
+**Robot recordings.** These come from the Neural Actuation Dataset (NAD, MIT licence), which is shipped in the NeuralActuator repository. Only the four folders we use are downloaded; the motor-fault tasks in `motor_condition` are left out.
+
+```bash
+mkdir -p downloads && cd downloads
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Frank-ZY-Dou/Dynamics-Modeling.git
+cd Dynamics-Modeling
+git sparse-checkout set NeuralActuator/data/force_sensor NeuralActuator/data/force_unlabeled \
+    NeuralActuator/data/weight NeuralActuator/data/so101 NeuralActuator/LICENSE
+cd ../..
+```
+
+We used commit `541a93a`, which gives 410 CSV files and about 134 MB.
+
+**Network delay traces.** These are the round-trip times from "Roundtrip times in networked telerobots for sensory data transmissions" (Zenodo record 14967644, CC BY 4.0). The record is a single 4.6 MB zip file, md5 `124e3ab645aaaf64c82d9d7a3b61782c`.
+
+```bash
+curl -L -o downloads/dataset040325.zip "https://zenodo.org/records/14967644/files/dataset040325.zip?download=1"
+unzip downloads/dataset040325.zip -d downloads/rtt
+```
+
+## 3. Prepare the dataset
+
+The code reads the CSV files as they are, with no resampling or filtering. They only need to be copied to where `data/dataset.py` looks for them:
+
+```bash
+R=group-proj-version/data/raw_data
+N=downloads/Dynamics-Modeling/NeuralActuator
+mkdir -p $R/open-mani-x
+cp -r $N/data/force_sensor $N/data/force_unlabeled $N/data/weight $R/open-mani-x/
+cp -r $N/data/so101 $R/so101
+cp $N/LICENSE $R/LICENSE
+```
+
+Next, install the packages and build the delay pools. The pools are 7 traces, halved to one-way delays and saved to `data/rtt_pools.npz`.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cd group-proj-version
+python -m data.dataset ../downloads/rtt
+```
+
+## 4. Train and evaluate
+
+Run these from `group-proj-version`. Each `experiments.train` call writes a checkpoint and a run record under `results/<model>/`. Each `evaluation.evaluate` call scores every model trained for that split, together with the classical baselines, and writes `results/evaluation/<dataset>/<split>_seed<N>.json`. A GPU is used if one is found.
+
+**Held-out motions (Experiment 1, and SI's "new motions" split).** These are 5 folds × 10 seeds. For each, train SI and the six window networks, then evaluate:
+
+```bash
+for fold in fold0 fold1 fold2 fold3 fold4; do for seed in 0 1 2 3 4 5 6 7 8 9; do
+  python -m experiments.train --model stale_innovation --dataset omx --split $fold --seed $seed
+  for m in cfc gru; do for p in P0 P1 P2; do
+    python -m experiments.train --model $m --prior $p --dataset omx --split $fold --seed $seed
+  done; done
+  python -m evaluation.evaluate --dataset omx --split $fold --seed $seed
+done; done
+```
+
+**The other splits (Experiment 2).** These train SI only, on 13 splits × 10 seeds:
+
+```bash
+for ds_split in "omx_repetition repetitions" "omx_variant fold0" "omx_variant fold1" "omx_variant fold2" \
+    "omx_variant fold3" "so101 go_up_and_stay_still" "so101 pick_and_place" "so101_payload 200g" \
+    "so101_payload 300g" "so101_payload 400g" "so101_payload 500g" "so101_payload empty" \
+    "so101_repetition repetitions"; do
+  set -- $ds_split
+  for seed in 0 1 2 3 4 5 6 7 8 9; do
+    python -m experiments.train --model stale_innovation --dataset $1 --split $2 --seed $seed
+    python -m evaluation.evaluate --dataset $1 --split $2 --seed $seed
+  done
+done
+```
+
+On one L40S GPU, a fold and seed of the first loop takes about an hour: half training, half scoring. The runs are independent, so they can be spread over as many GPUs as are available.
+
+## 5. Figures
+
+`python -m evaluation.plots` writes the Experiment 1 figures and the cost table to `results/figures/`. `evaluate.py` also runs it after every held-out-motion evaluation.
+
+| Figure | What it shows |
+|---|---|
+| `fig_data` | One OMX test recording: commanded and measured position of one joint, and its tracking error |
+| `fig_cell_vs_prior` | Experiment 1: error of each cell and prior level at a 72-frame gap |
+| `fig_extra_error` | Experiment 1: the error each gap adds over no gap |
+| `fig_per_task` | Experiment 1: error on each held-out task at a 72-frame gap |
+| `fig_loss_curves` | Experiment 1: training and validation loss of the window networks |
+| `fig_training` | SI: training and held-out loss |
+| `fig_gain_age` | SI: the measured gain against the reading's age |
+| `fig_age_error` | Error against the reading's age on the three OMX splits |
+| `fig_examples` | One success and one failure at the 2.6 s delay |
+
+The four Experiment 1 figures come from `evaluation/plots.py`. The other five were made from the same results with scripts that are not in the repository.
+
+## 6. Reproducibility
+
+These steps were run on 2026-12-15 from a fresh clone, and checked against the results reported in the paper:
+- **Data.** The 410 CSV files and every array in `rtt_pools.npz` were identical to the copies used for the paper.
+- **Checkpoints and scores.** All 480 checkpoints (300 window networks and 180 SI models) were byte-identical, and so were all 488,160 scores in the 180 evaluation files.
+- **Cost table.** Only the times per prediction differ, because they are wall-clock times on whichever machine scored the run.
+- **Packages.** The results were made with Python 3.11, torch 2.14.1, numpy 2.4.2, scipy 1.17.1, pandas 3.0.5, matplotlib 3.11.1, seaborn 0.13.2 and pykalman 0.11.2.

@@ -12,3 +12,6 @@ group-proj-version/data/rtt_pools.npz
 
 # Saved evaluations, written by evaluation/evaluate.py, kept local
 group-proj-version/results/evaluation/
+
+# Downloaded datasets, see README.md
+downloads/
