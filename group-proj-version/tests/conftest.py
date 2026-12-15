@@ -29,7 +29,7 @@ def data_is_there():
 def pytest_collection_modifyitems(config, items):
     if data_is_there():
         return
-    skip = pytest.mark.skip(reason="data not found, see the Data section of the README")
+    skip = pytest.mark.skip(reason="data/raw_data or data/rtt_pools.npz not found")
     for item in items:
         if item.originalname in NEEDS_DATA:
             item.add_marker(skip)

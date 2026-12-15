@@ -6,6 +6,6 @@ venv/
 __pycache__/
 *.pyc
 
-# Data, kept local (see the README's Data section for how to get it)
+# Data, kept local: NAD (github.com/Frank-ZY-Dou/Dynamics-Modeling) and Zenodo 14967644
 group-proj-version/data/raw_data/
 group-proj-version/data/rtt_pools.npz
