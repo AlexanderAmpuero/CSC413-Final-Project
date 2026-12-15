@@ -23,7 +23,7 @@ EPOCHS = {"stale_innovation": 150, "cfc": 600, "gru": 600}  # upper limit epochs
 DEFAULTS = {
     "stale_innovation": {"hidden": 96, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
     "cfc": {"hidden": 32, "backbone_units": 32, "dropout": 0.1, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
-    "gru": {"hidden": 32, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
+    "gru": {"hidden": 37, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
 }
 WINDOW_MODELS = ("cfc", "gru") # trained at a prior level, saved as e.g. results/cfc/P2/...
 # --sweep 
