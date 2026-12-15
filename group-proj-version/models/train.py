@@ -1,7 +1,6 @@
 """Training loop shared by every trainable model.
 
-Structure: train_model in CSC413 Labs 7 and 10, and
-https://pytorch.org/tutorials/beginner/basics/optimization_tutorial.html
+Structure: https://pytorch.org/tutorials/beginner/basics/optimization_tutorial.html
 Gradient clipping: https://github.com/pytorch/examples/blob/main/word_language_model/main.py
 Checkpoints: https://pytorch.org/tutorials/beginner/saving_loading_models.html
 """
@@ -11,7 +10,7 @@ import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader
 
-from data.recordings import Recording
+from data.dataset import Recording
 from models.base import Model
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")

@@ -22,8 +22,7 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 
-from data.dataset import COLUMNS, HORIZON, MAX_TRAIN_GAP, TEST_GAPS, make_window, normalization, scale
-from data.recordings import Recording
+from data.dataset import COLUMNS, HISTORY, HORIZON, MAX_TRAIN_GAP, TEST_GAPS, Recording, make_window, normalization, scale
 from models.base import Model
 from models.priors import PRIORS
 
@@ -47,10 +46,10 @@ class WindowModel(Model):
         self.feature_mean.copy_(torch.as_tensor(mean))
         self.feature_std.copy_(torch.as_tensor(std))
 
-    def windows(self, rec: Recording, t: np.ndarray, gap: int) -> Tensor:
-        """(len(t), HISTORY, inputs) windows ending at frames t, the last `gap` frames without readings."""
+    def windows(self, rec: Recording, t: np.ndarray, gap: np.ndarray) -> Tensor:
+        """(len(t), HISTORY, inputs) windows ending at frames t, the last gap[i] frames of window i without readings."""
         scaled = scale(rec.raw, self.feature_mean.cpu().numpy(), self.feature_std.cpu().numpy())
-        windows = [make_window(scaled, frame, gap)[:, : self.inputs] for frame in t]
+        windows = [make_window(scaled, frame, int(g))[:, : self.inputs] for frame, g in zip(t, gap)]
         return torch.as_tensor(np.stack(windows), device=self.feature_mean.device)
 
     def loss(self, batch: list[Recording]) -> Tensor:
@@ -72,16 +71,21 @@ class WindowModel(Model):
                 gap = round(index * MAX_TRAIN_GAP / max(len(batch) - 1, 1))
 
             frame = np.array([t])
-            windows.append(self.windows(rec, frame, gap))
-            targets.append(rec.pos[t + HORIZON] - self.prior.anchor.predict(rec, frame, gap)[0])
+            last_seen = np.full((1, self.joints), t - gap)
+            windows.append(self.windows(rec, frame, [gap]))
+            targets.append(rec.pos[t + HORIZON] - self.prior.anchor.predict(rec, frame, last_seen)[0])
 
         x = torch.cat(windows)
         target = torch.as_tensor(np.stack(targets), dtype=torch.float32, device=x.device)
         return F.mse_loss(self(x), target)
 
-    def predict(self, rec: Recording, t: np.ndarray, gap: int) -> np.ndarray:
+    def predict(self, rec: Recording, t: np.ndarray, last_seen: np.ndarray) -> np.ndarray:
         """Positions at t + HORIZON: the prior's anchor plus the network's correction."""
+        # one window per frame, so every joint uses the oldest joint's reading (at most a window back)
+        gap = np.minimum(t - last_seen.min(axis=1), HISTORY - 1)
+        oldest = np.repeat((t - gap)[:, None], self.joints, axis=1)
+
         self.eval()
         with torch.no_grad():
             correction = self(self.windows(rec, t, gap)).cpu().numpy()
-        return self.prior.anchor.predict(rec, t, gap) + correction
+        return self.prior.anchor.predict(rec, t, oldest) + correction

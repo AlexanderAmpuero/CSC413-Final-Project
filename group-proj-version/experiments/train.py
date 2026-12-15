@@ -1,0 +1,170 @@
+"""Train a model on one split and save it for evaluation/evaluate.py
+
+python -m experiments.train --model stale_innovation --dataset omx --split fold0 --seed 0
+python -m experiments.train --model cfc --dataset omx --split fold0 --sweep
+"""
+import argparse, itertools, json, time
+from pathlib import Path
+
+import torch
+
+from data.dataset import DATASETS, GROUPS, HORIZON, cross_fit_groups, load_split
+from models.cfc import CfcModel
+from models.stale_innovation import WARMUP, StaleInnovation
+from models.train import DEVICE, train_model
+
+RESULTS = Path(__file__).parent.parent / "results"
+EPOCHS = {"stale_innovation": 150, "cfc": 600}  # upper limit epochs paired with early stopping
+
+DEFAULTS = {
+    "stale_innovation": {"hidden": 96, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
+    "cfc": {"hidden": 32, "backbone_units": 32, "dropout": 0.1, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
+}
+# --sweep 
+SWEEP = {
+    "stale_innovation": {"hidden": [64, 96, 128], "lr": [1e-3, 2e-3, 4e-3], "weight_decay": [1e-4, 1e-3]},
+    "cfc": {"hidden": [16, 32, 64], "backbone_units": [32, 64], "lr": [1e-3, 2e-3, 4e-3]},
+}
+
+
+def checkpoint(model, dataset, split, seed):
+    return RESULTS / model / dataset / f"{split}_seed{seed}"
+
+
+def sweep_configs(model):
+    grid = SWEEP[model]
+    configs = []
+    for values in itertools.product(*grid.values()):
+        configs.append({**DEFAULTS[model], **dict(zip(grid, values))})
+    return configs
+
+
+def build(name, recs, cfg):
+    if name == "cfc":
+        backbone = {"backbone_activation": "silu", "backbone_units": cfg["backbone_units"], "backbone_layers": 2,
+                    "backbone_dr": cfg["dropout"], "init": 1.0}
+        return CfcModel(hidden_size=cfg["hidden"], hparams=backbone)
+    return StaleInnovation(recs[0].pos.shape[1], recs[0].cmd_all.shape[1], cfg["hidden"])
+
+
+def new_model(name, recs, cfg, seed):
+    torch.manual_seed(seed)
+    model = build(name, recs, cfg)
+    model.fit(recs)
+    return model.to(DEVICE)
+
+
+def fit(model, train, val, cfg, epochs, **kw):
+    return train_model(model, train, val, learning_rate=cfg["lr"], weight_decay=cfg["weight_decay"],
+                       batch_size=cfg["batch_size"], num_epochs=epochs, **kw)
+
+
+# cross-fitting, Chernozhukov et al., "Double/debiased machine learning for treatment and structural parameters" (2018) https://doi.org/10.1111/ectj.12097
+
+def cross_fit_si(recs, group, seed, epochs, cfg):
+    histories, frames = [], []
+    for k in range(GROUPS):
+        inside = [r for r, g in zip(recs, group) if g != k]
+        outside = [r for r, g in zip(recs, group) if g == k]
+        model = new_model("stale_innovation", recs, cfg, 1000 * seed + k + 1)
+        histories.append(fit(model, inside, outside, cfg, epochs))
+        frames.append(sum(len(r.pos) - HORIZON - WARMUP for r in outside))
+
+    # held out loss of the 4 models pooled by frames, E* is the epoch where it's lowest
+    val_loss = {}
+    for e in histories[0]["val_loss"]:
+        val_loss[e] = sum(h["val_loss"][e] * n for h, n in zip(histories, frames)) / sum(frames)
+    best = min(val_loss, key=val_loss.get)
+    return {"config": cfg, "best_epochs": best, "score": val_loss[best], "val_loss": val_loss,
+            "cv_train_loss": [h["train_loss"] for h in histories],
+            "checkpoints": [h["checkpoints"][best] for h in histories]}
+
+
+def train_stale_innovation(recs, group, seed, epochs, configs):
+    trials = []
+    for cfg in configs:
+        trials.append(cross_fit_si(recs, group, seed, epochs, cfg))
+        print(cfg, "E* =", trials[-1]["best_epochs"], "held out loss", round(trials[-1]["score"], 5))
+    best = min(trials, key=lambda t: t["score"])
+    cfg = best["config"]
+
+    # the gain is fit on anchors from the model that never saw that recording's group, same idea as stacking in Wolpert, "Stacked generalization" (1992) https://doi.org/10.1016/S0893-6080(05)80023-1
+    held_out_models = []
+    for state in best["checkpoints"]:
+        model = build("stale_innovation", recs, cfg)
+        model.load_state_dict(state)
+        held_out_models.append(model.to(DEVICE).eval())
+    anchors = [held_out_models[g].anchor(r) for r, g in zip(recs, group)]
+
+    final = new_model("stale_innovation", recs, cfg, 1000 * seed)
+    hist = fit(final, recs, None, cfg, best["best_epochs"], schedule_epochs=epochs)
+    final.eval()
+    gain_raw = final.fit_gain(recs, anchors)
+    record = {"config": cfg, "best_epochs": best["best_epochs"], "val_loss": best["val_loss"],
+              "cv_train_loss": best["cv_train_loss"], "final_train_loss": hist["train_loss"],
+              "lag": final.lag.tolist(), "gain_raw": gain_raw.tolist(), "sweep": summary(trials)}
+    return final, record
+
+
+def probe_cfc(recs, group, seed, epochs, cfg):
+    #pick epochs on group 0 then retrain on everything
+    inside = [r for r, g in zip(recs, group) if g != 0]
+    held = [r for r, g in zip(recs, group) if g == 0]
+    model = new_model("cfc", inside, cfg, 1000 * seed + 700)
+    h = fit(model, inside, held, cfg, epochs, val_every=10)
+    best = min(h["val_loss"], key=h["val_loss"].get)
+    return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"]}
+
+
+def train_cfc(recs, group, seed, epochs, configs):
+    trials = []
+    for cfg in configs:
+        trials.append(probe_cfc(recs, group, seed, epochs, cfg))
+        print(cfg, "E* =", trials[-1]["best_epochs"], "held out loss", round(trials[-1]["score"], 5))
+    best = min(trials, key=lambda t: t["score"])
+
+    model = new_model("cfc", recs, best["config"], 1000 * seed + 701)
+    hist = fit(model, recs, None, best["config"], best["best_epochs"], schedule_epochs=epochs)
+    record = {"config": best["config"], "best_epochs": best["best_epochs"], "val_loss": best["val_loss"],
+              "final_train_loss": hist["train_loss"], "sweep": summary(trials)}
+    return model.eval(), record
+
+
+def summary(trials):
+    return [{"config": t["config"], "best_epochs": t["best_epochs"], "val_loss": t["score"]} for t in trials]
+
+
+def main(args):
+    t0 = time.time()
+    train, val, test = load_split(args.dataset, args.split)
+    recs = train + val  # val recordings are training tasks too, selection is done on held out groups
+    group = cross_fit_groups(args.dataset, args.split, recs)
+    epochs = args.epochs or EPOCHS[args.model]
+    configs = sweep_configs(args.model) if args.sweep else [DEFAULTS[args.model]]
+
+    trainer = train_cfc if args.model == "cfc" else train_stale_innovation
+    model, record = trainer(recs, group, args.seed, epochs, configs)
+    record.update(model=args.model, dataset=args.dataset, split=args.split, seed=args.seed, device=str(DEVICE),
+                  seconds=time.time() - t0, params=sum(p.numel() for p in model.parameters()), max_epochs=epochs,
+                  train_recordings=len(recs), test_tasks=sorted({r.task for r in test}),
+                  groups=[[r.task, int(g)] for r, g in zip(recs, group)])
+
+    out = checkpoint(args.model, args.dataset, args.split, args.seed)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), out.with_suffix(".pt"))
+    out.with_suffix(".json").write_text(json.dumps(record, indent=1))
+    print(f"{args.model} {out.name}: {record['config']}, E*={record['best_epochs']} ({record['seconds']:.0f}s on {DEVICE})")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--model", default="stale_innovation", choices=["stale_innovation", "cfc"])
+    p.add_argument("--dataset", default="omx", choices=DATASETS)
+    p.add_argument("--split", default="fold0")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--epochs", type=int)  # 150 for stale_innovation, 600 for cfc if not given
+    p.add_argument("--sweep", action="store_true")
+    args = p.parse_args()
+    if args.model == "cfc" and args.dataset.startswith("so101"):
+        p.error("cfc only runs on omx")
+    main(args)

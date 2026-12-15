@@ -1,4 +1,4 @@
-"""Levels of the dead-reckoning prior (proposal: "Prior levels: cell or prior?").
+"""Levels of the dead-reckoning prior.
 
 A prior decides two things for a window model (models/window_model.py):
     inputs: how many of the 26 window columns of data/dataset.py make_window the network sees
@@ -21,7 +21,7 @@ ALL_COLUMNS = 26 # plus the command change since the last reading (4)
 class Prior:
     name: str
     inputs: int # the network sees window columns [0, inputs)
-    anchor: Model # needs no fitting: anchor.predict(rec, t, gap) is the prediction before the network
+    anchor: Model # needs no fitting: anchor.predict(rec, t, last_seen) is the prediction before the network
 
 
 PRIORS = {

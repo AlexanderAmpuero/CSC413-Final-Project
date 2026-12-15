@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from data.dataset import CMD, FOLDS, HISTORY, HORIZON, POS, SENSORS, TEST_GAPS, load_fold
-from data.recordings import SO101_PAYLOADS, family, load_omx, load_so101
+from data.dataset import (CMD, FOLDS, HISTORY, HORIZON, POS, SENSORS, SO101_PAYLOADS, TEST_GAPS, family, load_fold, load_omx,
+                          load_so101)
 
 
 def test_counts() -> None:
