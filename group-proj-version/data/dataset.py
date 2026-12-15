@@ -39,6 +39,15 @@ FOLDS = [
 ]
 
 
+def recording_files(folder):
+    # every recording of one robot, three folders down: <group>/<task>/<split>/000.csv, or <motion>/<payload>/<split>/000.csv on the SO-101
+    paths = sorted(folder.glob("*/*/*/*.csv"))
+    if not paths:
+        raise FileNotFoundError(f"No recordings found in {folder}. The raw CSV files belong there, "
+                                "three folders down, with train, validation and test as the last folder.")
+    return paths
+
+
 def load_csv(path):
     with open(path) as f:
         header = f.readline().strip().split(",")
@@ -48,7 +57,7 @@ def load_csv(path):
 def load_fold(fold):
     """Test on the fold's tasks. Train on the rest, keeping one recording per task for validation."""
     train, val, test = [], [], []
-    for path in sorted(DATA.glob("*/*/*/*.csv")): # group/task/split/recording.csv
+    for path in recording_files(DATA): # group/task/split/recording.csv
         task, split = path.parts[-3:-1]
         if task.startswith(FOLDS[fold]):
             test.append(load_csv(path))
@@ -158,7 +167,7 @@ def family(task):
 
 def omx_recordings():
     recs = []
-    for path in sorted(DATA.glob("*/*/*/*.csv")):
+    for path in recording_files(DATA):
         task, split = path.parts[-3:-1]
         x = load_csv(path)
         recs.append(Recording(task, split, x[:, POS], x[:, CMD], x[:, ALL_CMD], x))
@@ -168,7 +177,7 @@ def omx_recordings():
 def so101_recordings():
     columns = ["pos1", "pos2", "pos3", "pos4", "pos5", "goal_pos1", "goal_pos2", "goal_pos3", "goal_pos4", "goal_pos5", "goal_pos6"]
     recs = []
-    for path in sorted(SO101.glob("*/*/*/*.csv")):
+    for path in recording_files(SO101):
         motion, payload, split = path.parts[-4:-1]
         with open(path) as f:
             header = f.readline().strip().split(",")

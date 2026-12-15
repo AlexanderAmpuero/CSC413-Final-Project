@@ -13,6 +13,13 @@ def test_counts() -> None:
     assert all(r.cmd_all.shape == (len(r.pos), 5) and np.array_equal(r.cmd_all[:, :4], r.cmd) for r in recs)
 
 
+def test_a_missing_data_folder_is_named(tmp_path, monkeypatch) -> None:
+    from data import dataset
+    monkeypatch.setattr(dataset, "DATA", tmp_path / "open-mani-x")
+    with pytest.raises(FileNotFoundError, match="open-mani-x"):
+        load_omx(0)
+
+
 def test_no_motion_on_both_sides_of_a_fold() -> None:
     tested = []
     for fold in range(len(FOLDS)):

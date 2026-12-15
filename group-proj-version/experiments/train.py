@@ -19,6 +19,7 @@ from models.train import DEVICE, train_model
 
 RESULTS = Path(__file__).parent.parent / "results"
 EPOCHS = {"stale_innovation": 150, "cfc": 600, "gru": 600}  # upper limit epochs paired with early stopping
+VAL_EVERY = {"stale_innovation": 5, "cfc": 10, "gru": 10}  # epochs between two held-out checks
 
 DEFAULTS = {
     "stale_innovation": {"hidden": 96, "lr": 2e-3, "weight_decay": 1e-4, "batch_size": 32},
@@ -77,7 +78,7 @@ def cross_fit_si(recs, group, seed, epochs, cfg):
         inside = [r for r, g in zip(recs, group) if g != k]
         outside = [r for r, g in zip(recs, group) if g == k]
         model = new_model("stale_innovation", recs, cfg, 1000 * seed + k + 1)
-        histories.append(fit(model, inside, outside, cfg, epochs))
+        histories.append(fit(model, inside, outside, cfg, epochs, val_every=VAL_EVERY["stale_innovation"]))
         frames.append(sum(len(r.pos) - HORIZON - WARMUP for r in outside))
 
     # held out loss of the 4 models pooled by frames, E* is the epoch where it's lowest
@@ -121,7 +122,7 @@ def probe_window_model(name, recs, group, seed, epochs, cfg):
     inside = [r for r, g in zip(recs, group) if g != 0]
     held = [r for r, g in zip(recs, group) if g == 0]
     model = new_model(name, inside, cfg, 1000 * seed + 700)
-    h = fit(model, inside, held, cfg, epochs, val_every=10)
+    h = fit(model, inside, held, cfg, epochs, val_every=VAL_EVERY[name])
     best = min(h["val_loss"], key=h["val_loss"].get)
     return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"],
             "train_loss": h["train_loss"]}
@@ -184,4 +185,8 @@ if __name__ == "__main__":
     args = p.parse_args()
     if args.model in WINDOW_MODELS and args.dataset.startswith("so101"):
         p.error(f"{args.model} only runs on omx")
+    if args.epochs is not None and args.epochs < VAL_EVERY[args.model]:
+        # the number of epochs is picked from the held-out checks, so there has to be at least one
+        p.error(f"--epochs must be at least {VAL_EVERY[args.model]} for {args.model}: "
+                f"the held-out loss is only measured every {VAL_EVERY[args.model]} epochs")
     main(args)
