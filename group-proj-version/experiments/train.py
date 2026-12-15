@@ -123,7 +123,8 @@ def probe_window_model(name, recs, group, seed, epochs, cfg):
     model = new_model(name, inside, cfg, 1000 * seed + 700)
     h = fit(model, inside, held, cfg, epochs, val_every=10)
     best = min(h["val_loss"], key=h["val_loss"].get)
-    return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"]}
+    return {"config": cfg, "best_epochs": best, "score": h["val_loss"][best], "val_loss": h["val_loss"],
+            "train_loss": h["train_loss"]}
 
 
 def train_window_model(name, recs, group, seed, epochs, configs):
@@ -136,6 +137,7 @@ def train_window_model(name, recs, group, seed, epochs, configs):
     model = new_model(name, recs, best["config"], 1000 * seed + 701)
     hist = fit(model, recs, None, best["config"], best["best_epochs"], schedule_epochs=epochs)
     record = {"config": best["config"], "best_epochs": best["best_epochs"], "val_loss": best["val_loss"],
+              "probe_train_loss": best["train_loss"], # same run as val_loss, for the training curve
               "final_train_loss": hist["train_loss"], "sweep": summary(trials)}
     return model.eval(), record
 

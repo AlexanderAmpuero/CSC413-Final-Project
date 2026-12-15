@@ -1,7 +1,7 @@
 """Figures and the cost table for the paper, from every saved evaluation (results/evaluation/omx/*.json).
 
 evaluation/evaluate.py runs this after scoring; on its own: python -m evaluation.plots
-Writes results/figures/{extra_error, cell_vs_prior, per_task}.pdf and results/figures/cost_table.tex (booktabs).
+Writes results/figures/{extra_error, cell_vs_prior, per_task, loss_curves}.pdf and results/figures/cost_table.tex (booktabs).
 
 Errors are pooled over every fold and seed. Error bars are 95% intervals from resampling test tasks
 (not windows, which overlap). Colour: hue is the cell (CfC blue, GRU orange), lightness the prior (P0 light, P2 dark).
@@ -150,6 +150,33 @@ def cost_table(errors: pd.DataFrame, runs: list[dict]) -> None:
     (OUT / "cost_table.tex").write_text("\n".join(lines) + "\n")
 
 
+def loss_curves() -> None:
+    """Training and validation loss of the window models' epoch-picking runs, mean over every fold and seed."""
+    fig, axes = plt.subplots(1, 3, figsize=(9, 2.8), sharex=True)
+    drawn = False
+    for ax, prior in zip(axes, ("P0", "P1", "P2")):
+        for cell, name in (("cfc", "CfC"), ("gru", "GRU")):
+            paths = sorted((RESULTS / cell / prior / "omx").glob("*.json"))
+            runs = [run for run in (json.loads(path.read_text()) for path in paths) if "probe_train_loss" in run]
+            if not runs:
+                continue
+            colour = COLOURS[f"{name} {prior}"]
+            epochs = min(len(run["probe_train_loss"]) for run in runs)
+            train = np.mean([run["probe_train_loss"][:epochs] for run in runs], axis=0)
+            val = pd.DataFrame([run["val_loss"] for run in runs]).mean() # epoch -> mean validation loss
+            ax.plot(np.arange(1, epochs + 1), train, color=colour, label=f"{name} training")
+            ax.plot(val.index.astype(int), val.to_numpy(), "--", marker="o", markersize=3, color=colour, label=f"{name} validation")
+            ax.axvline(np.mean([run["best_epochs"] for run in runs]), color=colour, linestyle=":", linewidth=1)
+            drawn = True
+        ax.set(title=prior, xlabel="Epoch", yscale="log")
+    if not drawn:
+        plt.close(fig)
+        return # no window model trained yet
+    axes[0].set_ylabel("MSE (rad$^2$)")
+    axes[0].legend(frameon=False, fontsize=7)
+    fig.savefig(OUT / "loss_curves.pdf", bbox_inches="tight")
+
+
 def main() -> None:
     errors, runs = load()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -157,6 +184,7 @@ def main() -> None:
     cell_vs_prior(errors)
     per_task(errors)
     cost_table(errors, runs)
+    loss_curves()
     print(f"Figures and cost table written to {OUT}")
 
 
