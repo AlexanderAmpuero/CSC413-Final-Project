@@ -14,7 +14,6 @@ NEEDS_DATA = [
     "test_same_files_as_window_dataset",
     "test_so101_leaves_one_payload_out",
     "test_window_shows_no_reading_from_inside_the_gap",
-    "test_cache_holds_every_omx_recording",
     "test_every_split_groups_its_training_recordings",
     "test_variant_folds_hold_out_only_variants_with_siblings",
 ]
