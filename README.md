@@ -111,3 +111,12 @@ The four Experiment 1 figures come from `evaluation/plots.py`. The other five we
 These steps were run on a fresh clone and checked against the results in the paper. The 410 CSV files and every array in `rtt_pools.npz` were identical to the copies used for the paper. All 480 checkpoints (300 window networks and 180 SI models) were byte-identical, and so were all 488,160 scores in the 180 evaluation files. In the cost table only the times per prediction differ, since they are wall-clock times on whichever machine scored the run.
 
 The results were made with Python 3.11, torch 2.14.1, numpy 2.4.2, scipy 1.17.1, pandas 3.0.5, matplotlib 3.11.1, seaborn 0.13.2 and pykalman 0.11.2.
+
+## 7. Authors
+**Daniel DeBrun**:
+
+**Rushi Parmar**:
+
+**Sasha Ampuero**: Implemented the prior levels and the shared window model that the CfC and GRU build on, the GRU itself, and the evaluation (extra-error measure, task-resampled intervals, per-prediction timing, Experiment 1 figures and cost table). I also primarily wrote the background and related work, data, evaluation and Experiment 1 results sections.
+
+All three of us reviewed the text before submission.
