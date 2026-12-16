@@ -113,7 +113,7 @@ These steps were run on a fresh clone and checked against the results in the pap
 The results were made with Python 3.11, torch 2.14.1, numpy 2.4.2, scipy 1.17.1, pandas 3.0.5, matplotlib 3.11.1, seaborn 0.13.2 and pykalman 0.11.2.
 
 ## 7. Authors
-**Daniel DeBrun**:
+**Daniel DeBrun**: Implemented the data pipeline (splits, cross-fitting groups and the imposed dropouts and network delays), the training loop, the stale-innovation predictor and its evaluation and ablations, including the SO-101 investigation (Additional) (Experiment 2). I also primarily wrote the abstract, introduction, Experiment 2 results and discussion, limitations and ethical considerations.
 
 **Rushi Parmar**:
 
