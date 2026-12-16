@@ -1,4 +1,4 @@
-# CSC413 Final Project: predicting a robot arm's joints from late sensor readings
+# CSC413 Final Project: Investigating Discrete- and Continuous-Time Recurrent Neural Network Architectures for Addressing Sensor Gaps in Robotic State Prediction
 
 The code is in `group-proj-version/`. The figures in `group-proj-version/figures/` were made from a clean rebuild that followed the steps below.
 
