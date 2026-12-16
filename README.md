@@ -13,7 +13,7 @@ cd CSC413-Final-Project
 
 Both datasets go in `downloads/`, which git ignores.
 
-**Robot recordings.** These come from the Neural Actuation Dataset (NAD, MIT licence), which is shipped in the NeuralActuator repository. Only the four folders we use are downloaded; the motor-fault tasks in `motor_condition` are left out.
+**Robot recordings.** These come from the Neural Actuation Dataset (NAD, MIT license), which is shipped in the NeuralActuator repository. Only the four folders we use are downloaded; the motor-fault tasks in `motor_condition` are left out.
 
 ```bash
 mkdir -p downloads && cd downloads
@@ -112,7 +112,29 @@ These steps were run on a fresh clone and checked against the results in the pap
 
 The results were made with Python 3.11, torch 2.14.1, numpy 2.4.2, scipy 1.17.1, pandas 3.0.5, matplotlib 3.11.1, seaborn 0.13.2 and pykalman 0.11.2.
 
-## 7. Authors
+## 7. Training
+
+All models use the same setup: AdamW (learning rate 2e-3, weight decay 1e-4), a cosine schedule, batches of 32 recordings, gradient clipping at 1, and an MSE loss.
+
+**Training curves.** For SI, the training loss keeps falling. On new repetitions of trained tasks the held-out loss falls with it, but on new motions it rises, so the anchor memorizes the trained motions rather than learning the arm.
+
+![SI training curves](group-proj-version/figures/fig_training.png)
+
+For the CfC and GRU, the held-out loss levels off well above the training loss at every prior level. The CfC generalizes better (lower held-out loss), while the GRU fits the training data more closely.
+
+![CfC and GRU training curves](group-proj-version/figures/fig_loss_curves.png)
+
+**Hyperparameter tuning.** We did not search over the settings above or the network sizes. SI's anchor is two GRU layers of 96 units (87,364 parameters), and the CfC (32 units) and GRU (37 units) were sized to have about 7k parameters each. The only value we tuned is the number of training epochs. We pick it on held-out groups of the training recordings, never on test data, then retrain on all training recordings for that many epochs. SI checks four held-out groups every 5 epochs up to 150; the CfC and GRU check one group every 10 epochs up to 600.
+
+## 8. Ethical Considerations
+
+**Use.** People working near robots, such as factory workers or users of assistive arms, benefit from an arm that moves smoothly through brief dropouts, but a confident estimate can be wrong during a long one. Hobbyists and small labs with low-cost arms gain the most, since cheap hardware tends to lose readings more often, yet they are also the least likely to have safety checks that catch bad estimates. Manufacturers could misuse such a model to justify cheaper sensors or removed redundancy, shifting risk onto workers and end users.
+
+**Model.** SI reports a position even when its only reading is seconds old, and our laboratory data support no safety claim. On motions it has never seen, it only ties the Kalman filter or loses to it. All dropouts are imposed on recordings that have none, and nothing is tested in closed loop on hardware. A deployed system should report the reading's age and its expected error, and slow down or stop when that error is too large.
+
+**Training data.** Public NAD recordings (MIT license) and Zenodo delay traces (CC BY 4.0): measurements of robots and a network link, with no personal data.
+
+## 9. Authors
 **Daniel DeBrun**: Implemented the data pipeline (splits, cross-fitting groups and the imposed dropouts and network delays), the training loop, the stale-innovation predictor and its evaluation and ablations, including the SO-101 investigation (Additional) (Experiment 2). I also primarily wrote the abstract, introduction, Experiment 2 results and discussion, limitations and ethical considerations.
 
 **Rushi Parmar**:
