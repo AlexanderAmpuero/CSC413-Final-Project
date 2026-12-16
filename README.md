@@ -137,7 +137,7 @@ For the CfC and GRU, the held-out loss levels off well above the training loss a
 ## 9. Authors
 **Daniel DeBrun**: Implemented the data pipeline (splits, cross-fitting groups and the imposed dropouts and network delays), the training loop, the stale-innovation predictor and its evaluation and ablations, including the SO-101 investigation (Additional) (Experiment 2). I also primarily wrote the abstract, introduction, Experiment 2 results and discussion, limitations and ethical considerations.
 
-**Rushi Parmar**: Created the CfC and GRU model figures, performed extensive literature review on CfCs and Kalman Filters, adapted the CfC implementation into our code, ran initial CfC training and testing, implemented the Kalman filter by utilizing the PyKalman library. I primarily wrote the CfC and Kalman Filter portions, and contributed to the introduction section. 
+**Rushi Parmar**: Created the CfC and GRU model figures, performed extensive literature review on CfCs and Kalman Filters, found and adapted the CfC implementation into our code, ran initial CfC training and testing, implemented the Kalman filter by utilizing the PyKalman library. I primarily wrote the CfC and Kalman Filter portions, and contributed to the introduction section. 
 
 **Sasha Ampuero**: Implemented the prior levels and the shared window model that the CfC and GRU build on, the GRU itself, and the evaluation (extra-error measure, task-resampled intervals, per-prediction timing, Experiment 1 figures and cost table). I also primarily wrote the background and related work, data, evaluation and Experiment 1 results sections.
 
