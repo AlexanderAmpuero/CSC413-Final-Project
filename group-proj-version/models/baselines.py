@@ -85,27 +85,19 @@ class JointParameters:
 
 
 class KalmanBaseline(Model):
-    """Kalman filter baseline.
+    """Classical Kalman filter baseline (no network), predicts joint positions 100 ms ahead while readings are missing.
 
-    What it does
-        Predicts the joint positions 100 ms ahead while sensor readings are missing.
-        No neural network: a classical filter that the learned models must beat.
+    Filtering with intermittent observations, Sinopoli et al. (2004) https://doi.org/10.1109/TAC.2004.834121.
+    Over the 4 s input window: predict then update on frames with a reading, predict only on frames without one.
+    Then predict 6 more frames to reach the target time.
 
-    How it works (Sinopoli et al., "Kalman filtering with intermittent observations" (2004) https://doi.org/10.1109/TAC.2004.834121)
-        Each frame of the 4-second input window:
-            reading arrived -> PREDICT, then UPDATE (blend the reading with the prediction)
-            reading lost -> PREDICT only (uncertainty grows)
-        After the last frame, PREDICT 6 more frames to reach the target time.
+    Per joint the state is x = [q, v], position and change in position per frame:
+        v[k+1] = phi * v[k] + kappa * (c[k - d] - offset - q[k])
+        q[k+1] = q[k] + v[k+1]
+    c is the command, d the command delay in frames, phi momentum, kappa how hard the joint follows the command,
+    offset is command minus position at the last reading (e.g. sag under gravity).
 
-    Motion model, per joint
-        State x = [q, v]: position and change in position per frame.
-            v[k+1] = phi * v[k] + kappa * (c[k - d] - offset - q[k])
-            q[k+1] = q[k] + v[k+1]
-        c: command, d: command delay in frames, phi: momentum, kappa: how strongly the joint follows the command,
-        offset: command minus position at the last reading (e.g. sag under gravity).
-
-    Fitted on training data only
-        d, phi and kappa on the error of multi-step forecasts, then the noise covariances Q and R with EM.
+    d, phi and kappa are fit on multi-step forecast error, then Q and R with EM, training data only.
     """
 
     def __init__(self, params: list[JointParameters] | None = None) -> None:
@@ -213,10 +205,9 @@ def kalman_filter(
 ) -> np.ndarray:
     """Predict positions at t + HORIZON, using no reading of a joint after its last_seen frame.
 
-    Commands are used through frame t only. If a forecast transition needs a
-    later command, the last command available at t is held constant.
+    Only commands up to frame t are used, later ones are held at c(t).
     Each window starts HISTORY - 1 frames before t, or at the newest reading if that is older,
-    and all windows are filtered together (the same steps as pykalman's KalmanFilter.filter).
+    and all windows are filtered together (same steps as pykalman's KalmanFilter.filter).
     """
     frames = np.asarray(t)
     joints = len(params)

@@ -179,7 +179,7 @@ if __name__ == "__main__":
     p.add_argument("--dataset", default="omx", choices=DATASETS)
     p.add_argument("--split", default="fold0")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--epochs", type=int)  # 150 for stale_innovation, 600 for cfc if not given
+    p.add_argument("--epochs", type=int)  # 150 for stale_innovation, 600 for cfc and gru if not given
     p.add_argument("--sweep", action="store_true")
     p.add_argument("--prior", default="P1", choices=PRIORS) # window models only
     args = p.parse_args()
